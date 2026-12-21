@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 (2026-12-21)
 
 - Search for artists and albums through Lidarr, with Deezer and iTunes as fallback.
 - Artist and album pages with discography, related artists and track lists.
