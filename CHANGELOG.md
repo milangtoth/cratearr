@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-21)
 
 - yt-dlp fallback (off by default): for chosen albums of an approved request,
   Cratearr finds the album on YouTube Music, downloads it with yt-dlp, tags it

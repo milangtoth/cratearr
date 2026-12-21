@@ -492,7 +492,7 @@ const quota = { used: 0, restricted: false };
 
 export const fixtures: Record<string, unknown> = {
   '/api/v1/status': {
-    version: '0.4.0',
+    version: '0.5.0',
     commitTag: 'local',
     updateAvailable: false,
     commitsBehind: 0,
@@ -586,7 +586,7 @@ export const fixtures: Record<string, unknown> = {
     locked: [],
   },
   '/api/v1/settings/about': {
-    version: '0.4.0',
+    version: '0.5.0',
     totalMediaItems: 0,
     totalRequests: 0,
     tz: 'Etc/UTC',
