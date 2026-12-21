@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-21)
 
 - Discover: recently added music, recent requests, popular albums and artists, new
   releases, genres and artists like the one you requested last. With a Last.fm key also

@@ -3,7 +3,7 @@
 #   docker network create arr-requests
 services:
   cratearr:
-    image: ghcr.io/milangtoth/cratearr:0.5.0
+    image: ghcr.io/milangtoth/cratearr:0.6.0
     container_name: cratearr
     restart: unless-stopped
     user: 568:568

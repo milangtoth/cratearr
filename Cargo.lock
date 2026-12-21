@@ -370,7 +370,7 @@ dependencies = [
 
 [[package]]
 name = "cratearr-core"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "getrandom 0.4.4",
  "reqwest",
@@ -381,7 +381,7 @@ dependencies = [
 
 [[package]]
 name = "cratearr-fallback"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "getrandom 0.4.4",
  "lofty",
@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "cratearr-lidarr"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cratearr-core",
  "reqwest",
@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "cratearr-metadata"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "cratearr-core",
  "cratearr-lidarr",
@@ -426,7 +426,7 @@ dependencies = [
 
 [[package]]
 name = "cratearr-server"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "anyhow",
  "argon2",
