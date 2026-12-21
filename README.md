@@ -3,7 +3,7 @@
 A request manager for music, in the style of [Seerr](https://github.com/seerr-team/seerr),
 for [Lidarr](https://github.com/Lidarr/Lidarr).
 
-> **Status: early (M5).** Search, artist and album pages, requests, approval,
+> **Status: early (M6).** Discover with charts, search, artist and album pages, requests, approval,
 > sending to Lidarr, showing what is available and the optional yt-dlp fallback work. See the
 > [roadmap](docs/06-roadmap.md).
 
@@ -141,6 +141,9 @@ MusicBrainz match) goes to a library folder of its own.
 - **Review.** A sure match downloads. An unsure one waits on the *Fallback* page
   for a manager, who sees the YouTube tracks next to the wanted ones and accepts or
   rejects. Titles with words such as live or remix never download unattended.
+- **Use a link.** When no match is right, a manager can paste a YouTube or YouTube Music
+  link (album, playlist, or one song or video) on that page. It always waits for a
+  review first.
 - **Limits.** One album at a time, two tracks in parallel. If YouTube answers 429
   or 403, or asks to confirm you are not a bot, the whole queue rests for 30
   minutes. Cratearr never imports a track that Lidarr already has a file for.

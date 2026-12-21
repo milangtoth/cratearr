@@ -17,6 +17,8 @@ use crate::{
 #[derive(Debug, Clone, FromRow)]
 pub struct Media {
     pub id: i64,
+    /// The artist's row, for an album
+    pub artist_id: Option<i64>,
     pub title: String,
     pub image: Option<String>,
     pub release_date: Option<String>,
@@ -60,6 +62,8 @@ pub struct LibraryRow<'a> {
     pub album_type: Option<&'a str>,
     pub server_id: i64,
     pub lidarr_id: i64,
+    /// Lidarr's cover, as the browser loads it
+    pub image: Option<&'a str>,
 }
 
 fn kind_name(kind: MediaType) -> &'static str {
@@ -168,7 +172,7 @@ impl Media {
             mbid: Some(row.mbid.to_owned()),
             ..Ids::default()
         };
-        let saved = Self::save(conn, row.kind, ids, row.title, None).await?;
+        let saved = Self::save(conn, row.kind, ids, row.title, row.image).await?;
         // Not used to find the row: several artists can share a Deezer page, so
         // it must not decide a match that waits for the resolver or a person.
         let deezer = Ids {

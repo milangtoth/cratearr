@@ -8,7 +8,7 @@ import { useState } from 'react';
 
 interface GenreCardProps {
   name: string;
-  image: string;
+  image?: string | null;
   url: string;
   canExpand?: boolean;
 }
@@ -25,26 +25,25 @@ const GenreCard = ({ image, url, name, canExpand = false }: GenreCardProps) => {
         isHovered
           ? 'scale-105 bg-gray-700/100 ring-gray-500'
           : 'scale-100 bg-gray-800/80 ring-gray-700'
-      } overflow-hidden rounded-xl bg-cover bg-center`}
+      } overflow-hidden rounded-xl bg-cover bg-center ${
+        image ? '' : 'bg-gradient-to-br from-indigo-900 to-gray-800'
+      }`}
       onMouseEnter={() => {
         setHovered(true);
       }}
       onMouseLeave={() => setHovered(false)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter') {
-          setHovered(true);
-        }
-      }}
-      role="link"
-      tabIndex={0}
+      onFocus={() => setHovered(true)}
+      onBlur={() => setHovered(false)}
     >
-      <CachedImage
-        type="tmdb"
-        src={image}
-        alt=""
-        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-        fill
-      />
+      {image && (
+        <CachedImage
+          type="music"
+          src={image}
+          alt=""
+          style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+          fill
+        />
+      )}
       <div
         className={`absolute inset-0 z-10 h-full w-full transition duration-300 ${
           isHovered ? 'bg-gray-800/10' : 'bg-gray-800/30'
@@ -60,7 +59,7 @@ const GenreCard = ({ image, url, name, canExpand = false }: GenreCardProps) => {
 const GenreCardPlaceholder = () => {
   return (
     <div
-      className={`relative h-32 w-56 animate-pulse rounded-xl bg-gray-700 sm:h-40 sm:w-72`}
+      className={`relative h-32 w-56 animate-pulse rounded-xl bg-gray-700 sm:h-36 sm:w-72`}
     />
   );
 };

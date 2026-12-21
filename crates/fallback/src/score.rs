@@ -156,7 +156,77 @@ pub fn score_album(
     url: String,
     found: &[Found],
 ) -> Candidate {
-    let aligned = align(wanted, found);
+    finish_album(wanted, Some(album_title), url, found, &align(wanted, found))
+}
+
+/// Scores a link a person chose. Pairing is more forgiving than for a search,
+/// because a person checks the result: the strict alignment first, then leftover
+/// tracks that fit by title and length in any order, then, when the counts are
+/// equal, the rest by position. The score only informs; the job always goes to
+/// review.
+pub fn score_link(
+    wanted: &WantedAlbum,
+    album_title: Option<&str>,
+    url: String,
+    found: &[Found],
+) -> Candidate {
+    let mut aligned = align(wanted, found);
+    let mut free: Vec<usize> = (0..found.len())
+        .filter(|j| !aligned.contains(&Some(*j)))
+        .collect();
+    for (i, slot) in aligned.iter_mut().enumerate() {
+        if slot.is_some() {
+            continue;
+        }
+        let best = free
+            .iter()
+            .filter_map(|&j| {
+                let p = pair(&wanted.artist, &wanted.tracks[i], &found[j]);
+                let fits = match p.duration {
+                    Some(d) => d >= 1.0 && p.title >= 0.6,
+                    None => p.title >= 0.8,
+                };
+                fits.then_some((j, p.title))
+            })
+            .max_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((j, _)) = best {
+            *slot = Some(j);
+            free.retain(|&f| f != j);
+        }
+    }
+    let mut by_position = vec![false; aligned.len()];
+    if found.len() == wanted.tracks.len() {
+        let open: Vec<usize> = (0..aligned.len())
+            .filter(|&i| aligned[i].is_none())
+            .collect();
+        for (&i, &j) in open.iter().zip(&free) {
+            aligned[i] = Some(j);
+            by_position[i] = true;
+        }
+    }
+    let mut candidate = finish_album(wanted, album_title, url, found, &aligned);
+    candidate.from_link = true;
+    for (i, _) in by_position.iter().enumerate().filter(|(_, b)| **b) {
+        if let Some(track) = candidate.tracks[i].as_mut() {
+            track.by_position = true;
+            track.score = track.score.min(0.2);
+            candidate.notes.push(format!(
+                "track {} was paired by position: \"{}\"",
+                i + 1,
+                track.title
+            ));
+        }
+    }
+    candidate
+}
+
+fn finish_album(
+    wanted: &WantedAlbum,
+    album_title: Option<&str>,
+    url: String,
+    found: &[Found],
+    aligned: &[Option<usize>],
+) -> Candidate {
     let picks: Vec<Option<&Found>> = aligned.iter().map(|i| i.map(|i| &found[i])).collect();
     // Reject words in tracks that matched nothing (an album of remixes).
     let stray: Vec<&'static str> = found
@@ -172,7 +242,7 @@ pub fn score_album(
                 .unwrap_or_default()
         })
         .collect();
-    let mut candidate = assemble(wanted, &picks, found.len(), Some(album_title), false, stray);
+    let mut candidate = assemble(wanted, &picks, found.len(), album_title, false, stray);
     candidate.url = url;
     candidate
 }
@@ -260,6 +330,7 @@ fn assemble(
             duration_s: f.duration_s,
             channel: f.channel.clone(),
             score: round((5.0 * p.title + 3.0 * d + p.trust) / 9.0),
+            by_position: false,
         }));
     }
 
@@ -346,6 +417,7 @@ fn assemble(
         score: round(score),
         tracks,
         notes,
+        from_link: false,
     }
 }
 
@@ -759,5 +831,47 @@ mod tests {
         }
         let c = score(&w, "Album - Discovery", &f);
         assert_eq!(c.verdict(), Verdict::Download, "{c:?}");
+    }
+
+    #[test]
+    fn a_link_pairs_more_forgivingly_than_a_search() {
+        let album = wanted(&DISCOVERY);
+        // Another order
+        let mut shuffled = DISCOVERY.to_vec();
+        shuffled.reverse();
+        let reversed = score_link(
+            &album,
+            Some("Discovery"),
+            "u".into(),
+            &found(&shuffled, "Daft Punk"),
+        );
+        assert!(reversed.from_link);
+        assert!(reversed.tracks.iter().all(Option::is_some));
+        assert!(reversed.tracks.iter().flatten().all(|t| !t.by_position));
+        // Other script, equal counts: paired by position, with a note
+        let other: Vec<(&str, u32)> = DISCOVERY.iter().map(|(_, s)| ("ワン", *s)).collect();
+        let by_position = score_link(&album, None, "u".into(), &found(&other, "Daft Punk"));
+        assert!(
+            by_position
+                .tracks
+                .iter()
+                .flatten()
+                .all(|t| t.by_position && t.score <= 0.2)
+        );
+        assert!(
+            by_position
+                .notes
+                .iter()
+                .any(|n| n.contains("paired by position"))
+        );
+        // Other script, one track too many: nothing is guessed
+        let mut more = other.clone();
+        more.push(("ボーナス", 100));
+        let unequal = score_link(&album, None, "u".into(), &found(&more, "Daft Punk"));
+        assert!(unequal.tracks.iter().all(Option::is_none));
+        // A search keeps its strict scoring
+        let strict = score_album(&album, "Discovery", "u".into(), &found(&other, "Daft Punk"));
+        assert!(strict.tracks.iter().all(Option::is_none));
+        assert!(!strict.from_link);
     }
 }

@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Discover: recently added music, recent requests, popular albums and artists, new
+  releases, genres and artists like the one you requested last. With a Last.fm key also
+  its top artists and tags. Admins can reorder, hide and create rows.
+- Charts follow a country: one for everybody (Settings → General), and one per user.
+- Albums and Artists in the menu now open real pages, with a choice of genre.
+- Fallback: "Use a link" takes a YouTube link for a failed or unsure job. You compare its
+  tracks first; nothing downloads until you confirm. "Show matches" lets you choose a match
+  that Cratearr rejected.
+- New releases come from Apple's top albums, so they are albums that already sell.
+- The database only gains tables and columns; 0.5.0 still runs on it.
+
 ## 0.5.0 (2026-12-21)
 
 - yt-dlp fallback (off by default): for chosen albums of an approved request,

@@ -3,7 +3,9 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{Fake, discovery_wanted};
-use cratearr_fallback::{CancellationToken, Error, Fallback, Verdict, WantedAlbum, WantedTrack};
+use cratearr_fallback::{
+    CancellationToken, Error, Fallback, Link, Verdict, WantedAlbum, WantedTrack,
+};
 
 const SEARCH: &str = "cat {fixtures}/search_albums.json";
 const ALBUM: &str = "cat {fixtures}/album_playlist.json";
@@ -261,4 +263,41 @@ async fn a_stuck_lookup_times_out() {
     assert!(matches!(error, Error::TimedOut), "{error:?}");
     let pid = common::read_pid(&fake.dir.path().join("child")).await;
     assert!(common::gone(&pid).await);
+}
+
+#[tokio::test]
+async fn a_link_is_read_by_its_own_address_and_a_single_video_needs_a_single_track() {
+    let fake = Fake::new(&[
+        ("playlist?list=", ALBUM),
+        ("watch?v=", "cat {fixtures}/video_info.json"),
+    ]);
+    let token = CancellationToken::new();
+    let link = Link::parse(
+        "https://www.youtube.com/playlist?list=OLAK5uy_mz6eafmqdRHSaR4IwG0ll6J6rgv0_ZpGw&si=x",
+    )
+    .unwrap();
+    let found = fake
+        .fallback()
+        .load_link(&link, &discovery_wanted(), &token)
+        .await
+        .unwrap();
+    assert!(found.from_link);
+    assert_eq!(found.tracks.iter().flatten().count(), 14);
+    assert_eq!(fake.calls().len(), 1);
+    assert_eq!(
+        fake.calls()[0].last().unwrap(),
+        "https://music.youtube.com/playlist?list=OLAK5uy_mz6eafmqdRHSaR4IwG0ll6J6rgv0_ZpGw"
+    );
+    // One video, fourteen wanted tracks: refused before YouTube is asked
+    let video = Link::parse("https://youtu.be/52fNscjkST4").unwrap();
+    let error = fake
+        .fallback()
+        .load_link(&video, &discovery_wanted(), &token)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, Error::Link(m) if m == "This link is a single video, but the album has 14 tracks."),
+        "{error:?}"
+    );
+    assert_eq!(fake.calls().len(), 1);
 }

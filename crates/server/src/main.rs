@@ -5,6 +5,7 @@ mod auth;
 mod catalog;
 mod config;
 mod db;
+mod discover;
 mod downloads;
 mod error;
 mod fallback;
@@ -20,6 +21,7 @@ mod schedule;
 mod send;
 mod settings;
 mod setup;
+mod sliders;
 mod sync;
 #[cfg(test)]
 mod tests;

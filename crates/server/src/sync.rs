@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use cratearr_core::{MediaStatus, MediaType, http::Retry};
 use cratearr_lidarr::{Lidarr, Statistics, SyncedAlbum, SyncedArtist};
+use cratearr_metadata::lidarr;
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::{
@@ -132,6 +133,7 @@ async fn apply(
                 album_type: None,
                 server_id: server,
                 lidarr_id: artist.id,
+                image: None,
             };
             let saved = Media::save_library(&mut tx, &row).await?;
             rows.insert(artist.id, saved.id);
@@ -152,6 +154,7 @@ async fn apply(
             }
             let date = date(album.release_date.as_deref());
             let kind = album.album_type.as_deref().map(str::to_lowercase);
+            let image = lidarr::cover(album.images.as_ref(), "cover");
             let row = LibraryRow {
                 kind: MediaType::Album,
                 mbid: &album.foreign_album_id,
@@ -162,6 +165,7 @@ async fn apply(
                 album_type: kind.as_deref(),
                 server_id: server,
                 lidarr_id: album.id,
+                image: image.as_deref(),
             };
             let saved = Media::save_library(&mut tx, &row).await?;
             let alone = standalone.contains(&saved.id);
@@ -276,6 +280,7 @@ pub async fn scan(state: &AppState, server: &LidarrInstance) -> anyhow::Result<(
     let _turn = state.schedule.syncing().lock().await;
     // Taken before asking: where polling starts when it has no place yet.
     let started = iso(now());
+    let first = !has_cursor(&state.db, server.id).await?;
     let artists = lidarr.library_artists().await?;
     let albums = lidarr.library_albums().await?;
     if artists.is_empty() && albums.is_empty() {
@@ -301,12 +306,23 @@ pub async fn scan(state: &AppState, server: &LidarrInstance) -> anyhow::Result<(
         mark_gone(&state.db, server.id, MediaType::Album, None, &present).await?;
     }
     finish(state, &changes).await?;
+    date_available(
+        &state.db,
+        &lidarr,
+        &albums,
+        server.id,
+        first.then_some(&started),
+    )
+    .await;
+    sqlx::query(
+        "INSERT INTO sync_cursor (server_id, history_since, library_dated) VALUES (?1, ?2, 1)
+         ON CONFLICT (server_id) DO UPDATE SET library_dated = 1",
+    )
+    .bind(server.id)
+    .bind(&started)
+    .execute(&state.db)
+    .await?;
     fallback::clear_upgraded(state, server, None).await;
-    sqlx::query("INSERT OR IGNORE INTO sync_cursor (server_id, history_since) VALUES (?, ?)")
-        .bind(server.id)
-        .bind(started)
-        .execute(&state.db)
-        .await?;
     tracing::info!(
         server = server.id,
         artists = artists.len(),
@@ -314,6 +330,105 @@ pub async fn scan(state: &AppState, server: &LidarrInstance) -> anyhow::Result<(
         "library synced"
     );
     Ok(())
+}
+
+/// Whether a scan already dated the available albums of this server.
+async fn has_cursor(db: &SqlitePool, server: i64) -> sqlx::Result<bool> {
+    let dated = sqlx::query_scalar("SELECT library_dated FROM sync_cursor WHERE server_id = ?")
+        .bind(server)
+        .fetch_optional(db)
+        .await?;
+    Ok(dated.unwrap_or(0_i64) == 1)
+}
+
+/// `2026-01-02T03:04:05.678+01:00` as `2026-01-02T03:04:05Z`, or the same for a
+/// plain date. Years before 1970 mean "unknown".
+fn stamp(text: &str) -> Option<String> {
+    let text = text.trim();
+    let time = match text.len() {
+        10 => format!("{text}T00:00:00"),
+        19.. => text.get(..19)?.to_owned(),
+        _ => return None,
+    };
+    let year: u32 = time.get(..4)?.parse().ok()?;
+    let shaped = time.as_bytes()[4] == b'-' && time.as_bytes()[10] == b'T';
+    (year >= 1970 && shaped).then(|| format!("{time}Z"))
+}
+
+/// What the scan shows when nothing says when an album was added
+const UNKNOWN_DATE: &str = "1970-01-01T00:00:00Z";
+
+/// Gives the albums that are there without a date of when they became
+/// available the date Lidarr knows: when it imported the files, else when it
+/// got to know the album. Albums turn available with the time of now, which is
+/// right except in a library that was there before: so `first_scan` (the time
+/// the scan started) also takes back what this scan stamped.
+async fn date_available(
+    db: &SqlitePool,
+    lidarr: &Lidarr,
+    albums: &[SyncedAlbum],
+    server: i64,
+    first_scan: Option<&String>,
+) {
+    let rows = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT id, lidarr_id FROM media
+         WHERE server_id = ?1 AND media_type = 'album' AND status IN (4, 5)
+           AND lidarr_id IS NOT NULL
+           AND (available_at IS NULL OR (?2 IS NOT NULL AND available_at >= ?2))",
+    )
+    .bind(server)
+    .bind(first_scan)
+    .fetch_all(db)
+    .await;
+    let rows = rows.unwrap_or_else(|error| {
+        tracing::warn!(%error, "reading albums without a date failed");
+        vec![]
+    });
+    if !rows.is_empty() {
+        let history = lidarr.imports_since(UNKNOWN_DATE).await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "Lidarr's history is not available, using the dates albums were added");
+            vec![]
+        });
+        let mut imported: HashMap<i64, String> = HashMap::new();
+        for item in &history {
+            if let Some(date) = stamp(&item.date) {
+                let newest = imported.entry(item.album_id).or_default();
+                *newest = date.max(newest.clone());
+            }
+        }
+        let added: HashMap<i64, String> = albums
+            .iter()
+            .filter_map(|album| Some((album.id, stamp(album.added.as_deref()?)?)))
+            .collect();
+        for batch in rows.chunks(BATCH) {
+            let done = async {
+                let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
+                for (id, lidarr_id) in batch {
+                    let date = imported.get(lidarr_id).or_else(|| added.get(lidarr_id));
+                    sqlx::query("UPDATE media SET available_at = ? WHERE id = ?")
+                        .bind(date.map_or(UNKNOWN_DATE, String::as_str))
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                tx.commit().await
+            };
+            if let Err(error) = done.await {
+                tracing::warn!(%error, "dating albums failed");
+            }
+        }
+    }
+    // Music that Lidarr does not list: when the row last changed
+    let rest = sqlx::query(
+        "UPDATE media SET available_at = substr(updated_at, 1, 19) || 'Z'
+         WHERE media_type = 'album' AND status IN (4, 5) AND available_at IS NULL
+           AND lidarr_id IS NULL",
+    )
+    .execute(db)
+    .await;
+    if let Err(error) = rest {
+        tracing::warn!(%error, "dating albums failed");
+    }
 }
 
 /// One artist, after Lidarr said something happened to it.
@@ -454,6 +569,22 @@ mod tests {
     fn formats_times() {
         assert_eq!(iso(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso(1_782_000_000), "2026-06-21T00:00:00Z");
+    }
+
+    #[test]
+    fn reads_the_dates_of_lidarr() {
+        assert_eq!(
+            stamp("2026-01-02T03:04:05.678+01:00").as_deref(),
+            Some("2026-01-02T03:04:05Z")
+        );
+        assert_eq!(
+            stamp("2026-01-02T03:04:05Z").as_deref(),
+            Some("2026-01-02T03:04:05Z")
+        );
+        assert_eq!(stamp("2026-01-02").as_deref(), Some("2026-01-02T00:00:00Z"));
+        for unknown in ["0001-01-01T00:00:00Z", "", "soon", "2026/01/02 03:04:05"] {
+            assert_eq!(stamp(unknown), None, "{unknown}");
+        }
     }
 
     #[test]

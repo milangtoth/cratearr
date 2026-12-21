@@ -89,7 +89,7 @@ impl Fb {
                  case \"$*\" in\n\
                  *--version*) echo 2026.12.01 ;;\n\
                  *'#albums'*) cat \"$DIR/search.json\" ;;\n\
-                 *browse/*) cat \"$DIR/album.json\" ;;\n\
+                 *browse/*|*playlist?list=*) cat \"$DIR/album.json\" ;;\n\
                  *watch?v=*) {OPUS} ;;\n\
                  *) echo 'ERROR: no rule' >&2; exit 9 ;;\nesac\n",
                 dir = root.display()
@@ -1553,4 +1553,135 @@ async fn files_that_arrive_during_the_scan_are_not_replaced_either() {
             .unwrap();
         assert!(!ours.unwrap_or_default().contains("901"), "not ours");
     }
+}
+
+const LINK: &str = "https://music.youtube.com/playlist?list=PLaaaaaaaaaaaaaaaaaaaa";
+
+#[tokio::test]
+async fn a_link_always_goes_to_review_and_a_retry_forgets_it() {
+    let fb = Fb::new().await;
+    fb.enable(json!({})).await;
+    youtube(fb.tools.path(), 25);
+    let (request, album) = fb.request().await;
+    assert!(
+        fb.start(&fb.setup.owner, &request, album)
+            .await
+            .status
+            .is_success()
+    );
+    fb.run().await;
+    assert_eq!(fb.state().await, "review");
+    let id = fb.job().await["id"].as_i64().unwrap();
+    // The link is perfect, but a person still looks at it
+    youtube(fb.tools.path(), 0);
+    let path = format!("/fallback/{id}/link");
+    let answer = fb
+        .post(&path, json!({"url": format!("{LINK}&si=tracking")}))
+        .await;
+    assert!(answer.status.is_success(), "{}", answer.body);
+    assert_eq!(fb.state().await, "matching");
+    let before = fb.calls();
+    fb.run().await;
+    assert_eq!(fb.state().await, "review", "{}", fb.job().await);
+    assert_eq!(fb.calls(), before + 1, "one lookup of the link");
+    let detail = fb
+        .setup
+        .server
+        .get(&format!("/fallback/{id}"), &fb.setup.owner)
+        .await
+        .json();
+    assert_eq!(detail["link"], LINK);
+    assert_eq!(detail["candidates"][0]["fromLink"], true);
+    assert!(
+        detail["candidates"][0]["score"].as_f64().unwrap() >= 0.85,
+        "{detail}"
+    );
+    assert_eq!(
+        detail["candidateCount"],
+        detail["candidates"].as_array().unwrap().len()
+    );
+    let urls: Vec<_> = detail["candidates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| &c["url"])
+        .collect();
+    assert_eq!(urls.len(), 1, "the same address twice: {urls:?}");
+    // A cancelled job takes a match without a new search
+    assert!(
+        fb.post(&format!("/fallback/{id}/cancel"), json!({}))
+            .await
+            .status
+            .is_success()
+    );
+    let accepted = fb
+        .post(&format!("/fallback/{id}/accept"), json!({"candidate": 0}))
+        .await;
+    assert!(accepted.status.is_success(), "{}", accepted.body);
+    fb.run().await;
+    assert_eq!(fb.state().await, "done", "{}", fb.job().await);
+    // A retry clears the link
+    sqlx::query("UPDATE download_job SET state = 'failed' WHERE id = ?")
+        .bind(id)
+        .execute(&fb.setup.server.state.db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE media SET status = 2 WHERE id = ?")
+        .bind(album)
+        .execute(&fb.setup.server.state.db)
+        .await
+        .unwrap();
+    let retried = fb.post(&format!("/fallback/{id}/retry"), json!({})).await;
+    assert!(retried.status.is_success(), "{}", retried.body);
+    assert_eq!(retried.json()["link"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_link_is_checked_before_anything_is_asked_of_youtube() {
+    let fb = Fb::new().await;
+    fb.enable(json!({})).await;
+    youtube(fb.tools.path(), 25);
+    let (request, album) = fb.request().await;
+    assert!(
+        fb.start(&fb.setup.owner, &request, album)
+            .await
+            .status
+            .is_success()
+    );
+    let id = fb.job().await["id"].as_i64().unwrap();
+    let path = format!("/fallback/{id}/link");
+    // Still matching: too early
+    assert_eq!(
+        fb.post(&path, json!({"url": LINK})).await.status,
+        StatusCode::CONFLICT
+    );
+    fb.run().await;
+    let calls = fb.calls();
+    for bad in [
+        "https://music.youtube.com/playlist?list=RDCLAK5uy_abc",
+        "https://www.youtube.com/playlist?list=WL",
+        "https://music.youtube.com/playlist?list=LL",
+        "https://music.youtube.com.evil.example/playlist?list=PLabc",
+        "http://music.youtube.com/watch?v=fa5IWHDbftI",
+        "https://music.youtube.com:8443/watch?v=fa5IWHDbftI",
+        "--exec=id",
+    ] {
+        let answer = fb.post(&path, json!({"url": bad})).await;
+        assert_eq!(
+            answer.status,
+            StatusCode::BAD_REQUEST,
+            "{bad}: {}",
+            answer.body
+        );
+    }
+    // Only managers may use a link
+    let (_, ann) = fb.setup.server.user(&fb.setup.owner, "ann", REQUEST).await;
+    let answer = fb
+        .setup
+        .server
+        .post(&path, &ann, json!({"url": LINK}))
+        .await;
+    assert_eq!(answer.status, StatusCode::FORBIDDEN);
+    assert_eq!(fb.state().await, "review");
+    assert_eq!(fb.calls(), calls);
 }

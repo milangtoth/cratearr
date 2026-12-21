@@ -11,6 +11,7 @@ use crate::config::FallbackEnv;
 use crate::jobs::{self, Kind};
 
 mod availability;
+mod discover;
 mod fallback;
 
 /// Track names and an album name that try to leave their folder
@@ -19,6 +20,8 @@ const BAND: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const NAMESAKE: &str = "aaaaaaaa-0000-4000-8000-000000000002";
 /// The album cover on Deezer (the test seeds its image cache)
 const COVER: &str = "https://cdn-images.dzcdn.net/images/cover/aaaa/500x500-000000-80-0-0.jpg";
+/// Where Lidarr's covers come from
+const LIDARR_COVER: &str = "https://images.lidarr.audio/cache/https://coverartarchive.org/c";
 const FIRST: &str = "bbbbbbbb-0000-4000-8000-000000000001";
 const DRILL: &str = "bbbbbbbb-0000-4000-8000-000000000002";
 const THIRD: &str = "bbbbbbbb-0000-4000-8000-000000000003";
@@ -140,6 +143,9 @@ fn album_json(album: &Album) -> Value {
     json!({
         "id": album.id, "foreignAlbumId": album.mbid, "monitored": album.monitored,
         "artistId": 7, "title": title, "albumType": kind, "releaseDate": date,
+        "added": "2020-05-05T10:00:00Z",
+        "images": [{"coverType": "cover", "url": format!("/MediaCover/Albums/{}/cover.jpg", album.id),
+                    "remoteUrl": format!("{LIDARR_COVER}/{}.jpg", album.id)}],
         "statistics": {
             "trackFileCount": album.files, "trackCount": wanted, "totalTrackCount": album.total,
         },

@@ -6,7 +6,8 @@ use serde::Serialize;
 use utoipa::{OpenApi, ToSchema};
 
 use crate::{
-    AppState, admin, auth, error::ApiResult, fallback, music, requests, setup, users, webhook,
+    AppState, admin, auth, discover, error::ApiResult, fallback, music, requests, setup, sliders,
+    users, webhook,
 };
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -35,6 +36,8 @@ pub fn router() -> Router<AppState> {
         .merge(setup::router())
         .merge(users::router())
         .merge(music::router())
+        .merge(discover::router())
+        .merge(sliders::router())
         .merge(requests::router())
         .merge(admin::router())
         .merge(fallback::router())
@@ -135,6 +138,8 @@ pub struct PublicSettingsResponse {
     plex_client_identifier: String,
     /// The fallback is on and its programs and folders work.
     fallback_enabled: bool,
+    /// There is a Last.fm key, so its sliders work.
+    lastfm_enabled: bool,
 }
 
 #[utoipa::path(get, path = "/api/v1/settings/public", tag = "public",
@@ -177,5 +182,6 @@ pub async fn public_settings(
         version_check: main.version_check,
         plex_client_identifier: String::new(),
         fallback_enabled: fallback::active(&state).await,
+        lastfm_enabled: !state.settings.lastfm_api_key().await.is_empty(),
     }))
 }

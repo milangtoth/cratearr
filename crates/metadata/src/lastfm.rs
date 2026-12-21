@@ -26,6 +26,36 @@ fn check(body: &Value) -> Result<()> {
     }
 }
 
+/// An artist of a chart. Last.fm has no usable pictures and no Deezer ids, so
+/// the MusicBrainz id, where it has one, is all that identifies it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Named {
+    pub name: String,
+    pub mbid: Option<String>,
+}
+
+/// One entry comes as an object instead of a list, none as an empty string.
+fn list(value: &Value) -> Vec<&Value> {
+    match value {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(_) => vec![value],
+        _ => vec![],
+    }
+}
+
+fn named(artists: &Value) -> Vec<Named> {
+    let artists = list(&artists["artist"]);
+    let named = artists.into_iter().filter_map(|artist| {
+        let name = artist["name"].as_str()?.trim();
+        let mbid = artist["mbid"].as_str().filter(|mbid| !mbid.is_empty());
+        Some(Named {
+            name: name.to_owned(),
+            mbid: mbid.map(ToOwned::to_owned),
+        })
+    });
+    named.filter(|artist| !artist.name.is_empty()).collect()
+}
+
 impl LastFm {
     pub fn new(http: Client, base: Url) -> Self {
         Self(Api::new("Last.fm", http, base, Guard::new(5, 5.0), check))
@@ -55,6 +85,41 @@ impl LastFm {
             overview: biography(artist["bio"]["content"].as_str().unwrap_or_default()),
             genres: names.map(ToOwned::to_owned).collect(),
         })
+    }
+
+    async fn chart(&self, api_key: &str, method: &str, extra: &[(&str, &str)]) -> Result<Value> {
+        let mut query = vec![
+            ("method", method),
+            ("format", "json"),
+            ("api_key", api_key),
+            ("limit", "100"),
+        ];
+        query.extend_from_slice(extra);
+        self.0.get("", &query).await
+    }
+
+    /// What people listen to most, everywhere.
+    pub async fn top_artists(&self, api_key: &str) -> Result<Vec<Named>> {
+        let body = self.chart(api_key, "chart.gettopartists", &[]).await?;
+        Ok(named(&body["artists"]))
+    }
+
+    /// The tags people use most.
+    pub async fn top_tags(&self, api_key: &str) -> Result<Vec<String>> {
+        let body = self.chart(api_key, "chart.gettoptags", &[]).await?;
+        let tags = list(&body["tags"]["tag"]);
+        let names = tags.into_iter().filter_map(|tag| tag["name"].as_str());
+        Ok(names
+            .map(|name| name.trim().to_owned())
+            .filter(|name| !name.is_empty())
+            .collect())
+    }
+
+    pub async fn tag_artists(&self, api_key: &str, tag: &str) -> Result<Vec<Named>> {
+        let body = self
+            .chart(api_key, "tag.gettopartists", &[("tag", tag)])
+            .await?;
+        Ok(named(&body["topartists"]))
     }
 }
 

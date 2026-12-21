@@ -7,6 +7,7 @@ use axum::{
     routing::{get, post},
 };
 use cratearr_core::Permission;
+use cratearr_fallback::Link;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -35,6 +36,7 @@ pub fn router() -> Router<AppState> {
         .route("/fallback/{id}/accept", post(accept))
         .route("/fallback/{id}/cancel", post(cancel))
         .route("/fallback/{id}/retry", post(retry))
+        .route("/fallback/{id}/link", post(use_link))
 }
 
 fn conflict(message: &str) -> ApiError {
@@ -328,18 +330,45 @@ async fn accept(
     if body.candidate >= job.candidates().len() {
         return Err(ApiError::bad_request("There is no such match."));
     }
-    let changed = sqlx::query(
+    // A failed or cancelled job may take one of its matches, like a retry.
+    let over = matches!(job.state.as_str(), "failed" | "cancelled");
+    let request = if over {
+        let checked = check_reopen(&state, &job).await?;
+        // Before it is queued: the worker may start at once
+        worker::clean_all(&state, id).await;
+        Some(checked)
+    } else {
+        None
+    };
+    let changed = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE download_job SET state = 'queued', chosen = ?, reviewed_by = ?, last_error = NULL,
-           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')
-         WHERE id = ? AND state = 'review'",
-    )
+           {RESET}, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')
+         WHERE id = ? AND state IN ('review', 'failed', 'cancelled')"
+    )))
     .bind(i64::try_from(body.candidate).unwrap_or(0))
     .bind(actor.id)
     .bind(id)
     .execute(&state.db)
-    .await?;
-    if changed.rows_affected() == 0 {
-        return Err(conflict("The job is not waiting for a review."));
+    .await;
+    match changed {
+        Ok(done) if done.rows_affected() == 1 => {}
+        Ok(_) => return Err(conflict("The job is not waiting for a review.")),
+        Err(sqlx::Error::Database(_)) => return Err(conflict(BUSY)),
+        Err(error) => return Err(error.into()),
+    }
+    if let Some((request, album)) = request {
+        let mut conn = state.db.acquire().await?;
+        record_attempt(
+            &mut conn,
+            request,
+            Some(album),
+            Some(id),
+            "youtube_music",
+            "manual",
+            "pending",
+            None,
+        )
+        .await;
     }
     state.fallback.wake.notify_one();
     let job = find(&state, id).await?;
@@ -360,14 +389,17 @@ async fn cancel(
     Ok(Json(job_view(&state, &job, true).await?))
 }
 
-async fn retry(
-    State(state): State<AppState>,
-    SignedIn(actor): SignedIn,
-    Path(id): Path<i64>,
-) -> ApiResult<Json<Value>> {
-    manager(&actor)?;
-    require_active(&state).await?;
-    let job = find(&state, id).await?;
+const BUSY: &str = "A fallback job for this album is already under way.";
+
+/// The columns of a job that is started over (download, hand-off and retry state).
+const RESET: &str = "progress = 0, tracks_done = 0, placement = NULL, codec = NULL,
+           bitrate_kbps = NULL, trackfiles_before = NULL, trackfile_ids = NULL,
+           import_command = NULL, retry_at = NULL, attempts = 0, lossy = 0";
+
+/// What a retry, a link and an accept of a finished job all need: the album is
+/// not there yet, and the request still exists, is approved and names the album.
+/// Returns the request and the album.
+async fn check_reopen(state: &AppState, job: &Job) -> ApiResult<(i64, i64)> {
     let mut conn = state.db.acquire().await?;
     let album = Media::find(&mut conn, job.album_media_id).await?;
     drop(conn);
@@ -392,13 +424,24 @@ async fn retry(
     if !chosen.iter().any(|chosen| chosen.id == album.id) {
         return Err(conflict("The album is no longer part of the request."));
     }
-    let reset = sqlx::query(
+    Ok((request, album.id))
+}
+
+async fn retry(
+    State(state): State<AppState>,
+    SignedIn(actor): SignedIn,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Value>> {
+    manager(&actor)?;
+    require_active(&state).await?;
+    let job = find(&state, id).await?;
+    let (request, album) = check_reopen(&state, &job).await?;
+    let reset = sqlx::query(sqlx::AssertSqlSafe(format!(
         "UPDATE download_job SET state = 'matching', last_error = NULL, candidates = NULL,
-           chosen = NULL, match_score = NULL, progress = 0, tracks_done = 0, placement = NULL,
-           codec = NULL, bitrate_kbps = NULL, trackfiles_before = NULL, trackfile_ids = NULL, import_command = NULL,
-           retry_at = NULL, attempts = 0, lossy = 0, reviewed_by = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')
-         WHERE id = ? AND state IN ('failed', 'cancelled')",
-    )
+           link = NULL, chosen = NULL, match_score = NULL, {RESET}, reviewed_by = ?,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')
+         WHERE id = ? AND state IN ('failed', 'cancelled')"
+    )))
     .bind(actor.id)
     .bind(id)
     .execute(&state.db)
@@ -411,21 +454,73 @@ async fn retry(
             ));
         }
         // Another job for the album runs
-        Err(sqlx::Error::Database(_)) => {
-            return Err(conflict(
-                "A fallback job for this album is already under way.",
-            ));
-        }
+        Err(sqlx::Error::Database(_)) => return Err(conflict(BUSY)),
         Err(error) => return Err(error.into()),
     }
     let mut conn = state.db.acquire().await?;
     record_attempt(
         &mut conn,
         request,
-        Some(album.id),
+        Some(album),
         Some(id),
         "youtube_music",
         "retry",
+        "pending",
+        None,
+    )
+    .await;
+    state.fallback.wake.notify_one();
+    let job = find(&state, id).await?;
+    Ok(Json(job_view(&state, &job, true).await?))
+}
+
+#[derive(Deserialize)]
+struct UseLink {
+    url: String,
+}
+
+/// A person's link for the album. The worker reads it later, one at a time;
+/// the earlier matches stay below the link's own.
+async fn use_link(
+    State(state): State<AppState>,
+    SignedIn(actor): SignedIn,
+    Path(id): Path<i64>,
+    Json(body): Json<UseLink>,
+) -> ApiResult<Json<Value>> {
+    manager(&actor)?;
+    require_active(&state).await?;
+    let job = find(&state, id).await?;
+    let link = Link::parse(&body.url).map_err(|error| ApiError::bad_request(error.to_string()))?;
+    if !matches!(job.state.as_str(), "review" | "failed" | "cancelled") {
+        return Err(conflict(
+            "A link can be used while the job is in review, failed or cancelled.",
+        ));
+    }
+    let (request, album) = check_reopen(&state, &job).await?;
+    let reset = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE download_job SET state = 'matching', last_error = NULL, link = ?,
+           chosen = NULL, {RESET}, reviewed_by = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')
+         WHERE id = ? AND state IN ('review', 'failed', 'cancelled')"
+    )))
+    .bind(link.canonical())
+    .bind(actor.id)
+    .bind(id)
+    .execute(&state.db)
+    .await;
+    match reset {
+        Ok(done) if done.rows_affected() == 1 => worker::clean_all(&state, id).await,
+        Ok(_) => return Err(conflict("The job changed. Look at it again.")),
+        Err(sqlx::Error::Database(_)) => return Err(conflict(BUSY)),
+        Err(error) => return Err(error.into()),
+    }
+    let mut conn = state.db.acquire().await?;
+    record_attempt(
+        &mut conn,
+        request,
+        Some(album),
+        Some(id),
+        "youtube_music",
+        "manual",
         "pending",
         None,
     )

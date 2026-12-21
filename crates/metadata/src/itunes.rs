@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use crate::{
     Album, AlbumSummary, Artist, ArtistRef, ArtistSummary, Error, MusicId, Result, SearchItem,
-    SearchPage, Source, Track, api::Api, date, images::proxied,
+    SearchPage, Source, Track, api::Api, date, images::proxied, is_various,
 };
 
 pub const URL: &str = "https://itunes.apple.com/";
@@ -39,6 +39,71 @@ struct Item {
     primary_genre_name: String,
 }
 
+/// Apple only tells singles and EPs apart by their title.
+fn split_title(name: &str) -> (&str, &'static str) {
+    if let Some(title) = name.strip_suffix(" - Single") {
+        (title, "single")
+    } else if let Some(title) = name.strip_suffix(" - EP") {
+        (title, "ep")
+    } else {
+        (name, "album")
+    }
+}
+
+/// Apple's own page for "Various Artists", in every language.
+const VARIOUS_ARTISTS: u64 = 80_204_262;
+
+/// An entry of Apple's top list. `None` if it lacks what a request needs.
+fn top_album(entry: &Value) -> Option<AlbumSummary> {
+    let label = |value: &Value| value["label"].as_str().map(str::trim).map(String::from);
+    let id: u64 = entry["id"]["attributes"]["im:id"].as_str()?.parse().ok()?;
+    let name = label(&entry["im:name"])?;
+    let (title, album_type) = split_title(&name);
+    let artist_name = label(&entry["im:artist"])?;
+    // The address of the artist's page ends with the id: `/artist/raye/261686?uo=2`
+    let href = entry["im:artist"]["attributes"]["href"].as_str()?;
+    let last = href
+        .split(['?', '#'])
+        .next()?
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()?;
+    let artist_id: u64 = last.parse().ok().filter(|id| *id > 0)?;
+    if artist_id == VARIOUS_ARTISTS || is_various(&artist_name) || title.trim().is_empty() {
+        return None;
+    }
+    // The last picture is the biggest.
+    let images = entry["im:image"].as_array()?;
+    let image = images
+        .iter()
+        .rev()
+        .find_map(|image| image["label"].as_str());
+    Some(AlbumSummary {
+        id: MusicId::Apple(id).to_string(),
+        title: title.to_owned(),
+        artist: ArtistRef {
+            id: MusicId::Apple(artist_id).to_string(),
+            name: artist_name,
+        },
+        image: image.and_then(|url| proxied(&bigger(url))),
+        disambiguation: String::new(),
+        release_date: entry["im:releaseDate"]["label"].as_str().and_then(date),
+        album_type: album_type.into(),
+        secondary_types: vec![],
+    })
+}
+
+/// `…/170x170bb.png` is the size of a thumbnail; Apple makes any size.
+fn bigger(url: &str) -> String {
+    let Some((folder, name)) = url.rsplit_once('/') else {
+        return url.to_owned();
+    };
+    match name.split_once("bb.") {
+        Some((size, extension)) if size.contains('x') => format!("{folder}/500x500bb.{extension}"),
+        _ => url.to_owned(),
+    }
+}
+
 impl Item {
     fn artist(&self) -> ArtistSummary {
         ArtistSummary {
@@ -50,15 +115,7 @@ impl Item {
     }
 
     fn album(&self) -> AlbumSummary {
-        // Apple only tells singles and EPs apart by their title.
-        let name = self.collection_name.as_str();
-        let (title, album_type) = if let Some(title) = name.strip_suffix(" - Single") {
-            (title, "single")
-        } else if let Some(title) = name.strip_suffix(" - EP") {
-            (title, "ep")
-        } else {
-            (name, "album")
-        };
+        let (title, album_type) = split_title(&self.collection_name);
         let compilation = self.collection_type == "Compilation";
         let artwork = self.artwork_url100.as_ref();
         AlbumSummary {
@@ -115,6 +172,19 @@ impl Itunes {
             total_results: results.len() as u32,
             results,
         })
+    }
+
+    /// Apple's most bought albums of a storefront (`nl`), with release dates.
+    /// A feed with one entry has an object instead of a list.
+    pub async fn top_albums(&self, storefront: &str) -> Result<Vec<AlbumSummary>> {
+        let path = format!("{storefront}/rss/topalbums/limit=100/json");
+        let body: Value = self.0.get(&path, &[]).await?;
+        let entries = match &body["feed"]["entry"] {
+            Value::Array(entries) => entries.iter().collect(),
+            entry @ Value::Object(_) => vec![entry],
+            _ => vec![],
+        };
+        Ok(entries.into_iter().filter_map(top_album).collect())
     }
 
     pub async fn artist(&self, id: u64) -> Result<Artist> {

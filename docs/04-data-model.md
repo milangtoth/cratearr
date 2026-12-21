@@ -253,9 +253,9 @@ CREATE TABLE blocklist (
   blocklisted_tags TEXT, created_at TEXT NOT NULL, UNIQUE(media_type, deezer_id)
 ) STRICT;
 CREATE TABLE discover_slider (
-  id INTEGER PRIMARY KEY, type INTEGER NOT NULL, "order" INTEGER NOT NULL,
-  is_built_in INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1,
-  title TEXT, data TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  id INTEGER PRIMARY KEY, type INTEGER NOT NULL, title TEXT, data TEXT,
+  enabled INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL,
+  is_built_in INTEGER NOT NULL DEFAULT 0
 ) STRICT;
 CREATE TABLE override_rule (
   id INTEGER PRIMARY KEY, lidarr_service_id INTEGER,

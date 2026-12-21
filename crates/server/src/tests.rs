@@ -26,6 +26,7 @@ use crate::{
     config::{Config, EnvLidarr, EnvNtfy, EnvSettings, FallbackEnv},
 };
 
+mod discover;
 mod music;
 mod requests;
 

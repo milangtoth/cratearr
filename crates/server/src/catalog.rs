@@ -4,8 +4,10 @@
 //! refreshed in the background, so pages people saw before keep working when a
 //! provider is down.
 
+mod discover;
+
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
@@ -87,6 +89,10 @@ struct Inner {
     lidarr_guard: Guard,
     /// Requests under way, so that the same question is asked once.
     loading: Mutex<HashMap<String, Loading>>,
+    /// Background lookups under way, so that each is made once
+    matching: Mutex<HashSet<String>>,
+    /// Held by the one loop of lookups on Deezer that runs in the background
+    lookups: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Inner {
@@ -110,6 +116,8 @@ impl Catalog {
             // Lidarr has no limit of its own; this one only stops floods.
             lidarr_guard: Guard::new(20, 10.0),
             loading: Mutex::default(),
+            matching: Mutex::default(),
+            lookups: Arc::default(),
             db,
             http,
             settings,

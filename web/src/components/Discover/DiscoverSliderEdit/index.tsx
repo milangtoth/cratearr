@@ -3,17 +3,17 @@
 
 import Button from '@app/components/Common/Button';
 import SlideCheckbox from '@app/components/Common/SlideCheckbox';
-import Tag from '@app/components/Common/Tag';
-import Tooltip from '@app/components/Common/Tooltip';
-import CompanyTag from '@app/components/CompanyTag';
 import CreateSlider from '@app/components/Discover/CreateSlider';
-import { sliderTitles } from '@app/components/Discover/constants';
-import GenreTag from '@app/components/GenreTag';
-import KeywordTag from '@app/components/KeywordTag';
+import DiscoverModal from '@app/components/Discover/DiscoverModal';
+import SliderFor from '@app/components/Discover/SliderFor';
+import {
+  sliderTitle,
+  sliderTypeName,
+} from '@app/components/Discover/constants';
 import useToasts from '@app/hooks/useToasts';
 import globalMessages from '@app/i18n/globalMessages';
+import type { DiscoverSlider } from '@app/types/discover';
 import defineMessages from '@app/utils/defineMessages';
-import { MagnifyingGlassIcon } from '@heroicons/react/24/outline';
 import {
   ArrowUturnLeftIcon,
   Bars3Icon,
@@ -22,71 +22,94 @@ import {
   PencilIcon,
   XMarkIcon,
 } from '@heroicons/react/24/solid';
-import { DiscoverSliderType } from '@server/constants/discover';
-import type DiscoverSlider from '@server/entity/DiscoverSlider';
 import axios from 'axios';
 import { useRef, useState } from 'react';
 import { useDrag, useDrop } from 'react-aria';
 import { useIntl } from 'react-intl';
 
 const messages = defineMessages('components.Discover.DiscoverSliderEdit', {
-  deletesuccess: 'Sucessfully deleted slider.',
-  deletefail: 'Failed to delete slider.',
+  deletesuccess: 'Deleted the slider.',
+  deletefail: 'Failed to delete the slider.',
   remove: 'Remove',
-  enable: 'Toggle Visibility',
+  removeTitle: 'Remove {title}?',
+  removeText:
+    'This deletes the slider at once, for everyone. It cannot be undone.',
+  enable: 'Show {title}',
+  moveUp: 'Move {title} up',
+  moveDown: 'Move {title} down',
+  drag: 'Move {title}. Drag, or use the up and down arrow keys.',
 });
 
-const Position = {
-  None: 'None',
-  Above: 'Above',
-  Below: 'Below',
-} as const;
+type Position = 'above' | 'below';
 
-type DiscoverSliderEditProps = {
-  slider: Partial<DiscoverSlider>;
+interface DiscoverSliderEditProps {
+  slider: DiscoverSlider;
+  isFirst: boolean;
+  isLast: boolean;
   onEnable: () => void;
-  onDelete: () => void;
-  onPositionUpdate: (
-    updatedItemId: number,
-    position: keyof typeof Position,
-    isClickable: boolean
-  ) => void;
-  children: React.ReactNode;
-  disableUpButton: boolean;
-  disableDownButton: boolean;
-};
+  /** After the server changed this slider or deleted it */
+  onChanged: () => void;
+  onMove: (step: -1 | 1, part: 'handle' | 'up' | 'down') => void;
+  onDropOn: (draggedId: number, position: Position) => void;
+}
 
 const DiscoverSliderEdit = ({
   slider,
-  children,
+  isFirst,
+  isLast,
   onEnable,
-  onDelete,
-  onPositionUpdate,
-  disableUpButton,
-  disableDownButton,
+  onChanged,
+  onMove,
+  onDropOn,
 }: DiscoverSliderEditProps) => {
   const intl = useIntl();
   const { addToast } = useToasts();
   const [isEditing, setIsEditing] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const [hoverPosition, setHoverPosition] = useState<keyof typeof Position>(
-    Position.None
-  );
+  const hoverRef = useRef<Position | null>(null);
+  const [hover, setHover] = useState<Position | null>(null);
+  const title = sliderTitle(intl, slider);
 
   const { dragProps, isDragging } = useDrag({
-    getItems() {
-      return [{ id: (slider.id ?? -1).toString(), title: slider.title ?? '' }];
+    getItems: () => [{ id: String(slider.id) }],
+  });
+
+  const { dropProps } = useDrop({
+    ref,
+    onDropMove: (e) => {
+      if (ref.current) {
+        const next = e.y < ref.current.offsetHeight / 2 ? 'above' : 'below';
+        hoverRef.current = next;
+        setHover(next);
+      }
+    },
+    onDropExit: () => {
+      hoverRef.current = null;
+      setHover(null);
+    },
+    onDrop: async (e) => {
+      const position = hoverRef.current ?? 'below';
+      hoverRef.current = null;
+      setHover(null);
+      for (const item of e.items) {
+        if (item.kind === 'text' && item.types.has('id')) {
+          onDropOn(Number(await item.getText('id')), position);
+          break;
+        }
+      }
     },
   });
 
   const deleteSlider = async () => {
+    setConfirmDelete(false);
     try {
       await axios.delete(`/api/v1/settings/discover/${slider.id}`);
       addToast(intl.formatMessage(messages.deletesuccess), {
         appearance: 'success',
         autoDismiss: true,
       });
-      onDelete();
+      onChanged();
     } catch {
       addToast(intl.formatMessage(messages.deletefail), {
         appearance: 'error',
@@ -95,247 +118,132 @@ const DiscoverSliderEdit = ({
     }
   };
 
-  const { dropProps } = useDrop({
-    ref,
-    onDropMove: (e) => {
-      if (ref.current) {
-        const middlePoint = ref.current.offsetHeight / 2;
-
-        if (e.y < middlePoint) {
-          setHoverPosition(Position.Above);
-        } else {
-          setHoverPosition(Position.Below);
-        }
-      }
-    },
-    onDropExit: () => {
-      setHoverPosition(Position.None);
-    },
-    onDrop: async (e) => {
-      const items = await Promise.all(
-        e.items
-          .filter((item) => item.kind === 'text' && item.types.has('id'))
-          .map(async (item) => {
-            if (item.kind === 'text') {
-              return item.getText('id');
-            }
-          })
-      );
-      if (items?.[0]) {
-        const dropped = Number(items[0]);
-        onPositionUpdate(dropped, hoverPosition, false);
-      }
-    },
-  });
-
-  const getSliderTitle = (slider: Partial<DiscoverSlider>): string => {
-    switch (slider.type) {
-      case DiscoverSliderType.RECENTLY_ADDED:
-        return intl.formatMessage(sliderTitles.recentlyAdded);
-      case DiscoverSliderType.RECENT_REQUESTS:
-        return intl.formatMessage(sliderTitles.recentrequests);
-      case DiscoverSliderType.PLEX_WATCHLIST:
-        return intl.formatMessage(sliderTitles.plexwatchlist);
-      case DiscoverSliderType.TRENDING:
-        return intl.formatMessage(sliderTitles.trending);
-      case DiscoverSliderType.POPULAR_MOVIES:
-        return intl.formatMessage(sliderTitles.popularmovies);
-      case DiscoverSliderType.MOVIE_GENRES:
-        return intl.formatMessage(sliderTitles.moviegenres);
-      case DiscoverSliderType.UPCOMING_MOVIES:
-        return intl.formatMessage(sliderTitles.upcoming);
-      case DiscoverSliderType.STUDIOS:
-        return intl.formatMessage(sliderTitles.studios);
-      case DiscoverSliderType.POPULAR_TV:
-        return intl.formatMessage(sliderTitles.populartv);
-      case DiscoverSliderType.TV_GENRES:
-        return intl.formatMessage(sliderTitles.tvgenres);
-      case DiscoverSliderType.UPCOMING_TV:
-        return intl.formatMessage(sliderTitles.upcomingtv);
-      case DiscoverSliderType.NETWORKS:
-        return intl.formatMessage(sliderTitles.networks);
-      case DiscoverSliderType.TMDB_MOVIE_KEYWORD:
-        return intl.formatMessage(sliderTitles.tmdbmoviekeyword);
-      case DiscoverSliderType.TMDB_TV_KEYWORD:
-        return intl.formatMessage(sliderTitles.tmdbtvkeyword);
-      case DiscoverSliderType.TMDB_MOVIE_GENRE:
-        return intl.formatMessage(sliderTitles.tmdbmoviegenre);
-      case DiscoverSliderType.TMDB_TV_GENRE:
-        return intl.formatMessage(sliderTitles.tmdbtvgenre);
-      case DiscoverSliderType.TMDB_STUDIO:
-        return intl.formatMessage(sliderTitles.tmdbstudio);
-      case DiscoverSliderType.TMDB_NETWORK:
-        return intl.formatMessage(sliderTitles.tmdbnetwork);
-      case DiscoverSliderType.TMDB_SEARCH:
-        return intl.formatMessage(sliderTitles.tmdbsearch);
-      case DiscoverSliderType.TMDB_MOVIE_STREAMING_SERVICES:
-        return intl.formatMessage(sliderTitles.tmdbmoviestreamingservices);
-      case DiscoverSliderType.TMDB_TV_STREAMING_SERVICES:
-        return intl.formatMessage(sliderTitles.tmdbtvstreamingservices);
-      default:
-        return 'Unknown Slider';
-    }
-  };
+  const arrow = (step: -1 | 1) => (
+    <button
+      type="button"
+      data-part={step < 0 ? 'up' : 'down'}
+      className="rounded p-1 text-gray-400 hover:text-white disabled:text-gray-700"
+      onClick={() => onMove(step, step < 0 ? 'up' : 'down')}
+      disabled={step < 0 ? isFirst : isLast}
+      aria-label={intl.formatMessage(
+        step < 0 ? messages.moveUp : messages.moveDown,
+        { title }
+      )}
+    >
+      {step < 0 ? (
+        <ChevronUpIcon className="h-6 w-6" />
+      ) : (
+        <ChevronDownIcon className="h-6 w-6" />
+      )}
+    </button>
+  );
 
   return (
     <div
-      key={`discover-slider-${slider.id}-editing`}
+      data-slider-id={slider.id}
       data-testid="discover-slider-edit-mode"
       className={`relative mb-4 rounded-lg bg-gray-800 shadow-md ${
-        isDragging ? 'opacity-0' : 'opacity-100'
+        isDragging ? 'opacity-30' : 'opacity-100'
       }`}
-      {...dragProps}
       {...dropProps}
       ref={ref}
     >
-      {hoverPosition === Position.Above && (
-        <div
-          className={`absolute -top-3 left-0 w-full border-t-4 border-indigo-500`}
-        />
+      {hover === 'above' && (
+        <div className="absolute -top-3 left-0 w-full border-t-4 border-indigo-500" />
       )}
-      {hoverPosition === Position.Below && (
-        <div
-          className={`absolute -bottom-2 left-0 w-full border-t-4 border-indigo-500`}
-        />
+      {hover === 'below' && (
+        <div className="absolute -bottom-2 left-0 w-full border-t-4 border-indigo-500" />
       )}
-      <div className="flex w-full flex-col rounded-t-lg border-l border-r border-t border-gray-800 bg-gray-900 p-4 text-gray-400 md:flex-row md:items-center md:space-x-2">
-        <div
-          className={`${slider.data ? 'mb-4' : 'mb-0'} flex space-x-2 md:mb-0`}
+      <div
+        className="flex w-full flex-wrap items-center gap-2 rounded-t-lg bg-gray-900 p-3 text-gray-400 sm:flex-nowrap"
+        {...dragProps}
+      >
+        <button
+          type="button"
+          data-part="handle"
+          className="cursor-grab rounded p-1 hover:text-white"
+          aria-label={intl.formatMessage(messages.drag, { title })}
+          aria-keyshortcuts="ArrowUp ArrowDown"
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+              e.preventDefault();
+              onMove(e.key === 'ArrowUp' ? -1 : 1, 'handle');
+            }
+          }}
         >
           <Bars3Icon className="h-6 w-6" />
-          <div className="w-7/12 truncate md:w-full">
-            {getSliderTitle(slider)}
+        </button>
+        <div className="min-w-0 flex-1">
+          <div className="truncate font-semibold text-gray-200">{title}</div>
+          <div className="truncate text-sm">
+            {slider.isBuiltIn
+              ? '\u00a0'
+              : [sliderTypeName(intl, slider.type), slider.data]
+                  .filter(Boolean)
+                  .join(' · ')}
           </div>
         </div>
-        <div
-          className={`pointer-events-none ${
-            slider.data ? 'mb-4' : ''
-          } flex-1 md:mb-0`}
-        >
-          {(slider.type === DiscoverSliderType.TMDB_MOVIE_KEYWORD ||
-            slider.type === DiscoverSliderType.TMDB_TV_KEYWORD) && (
-            <div className="flex space-x-2">
-              {slider.data?.split(',').map((keywordId) => (
-                <KeywordTag
-                  key={`slider-keywords-${slider.id}-${keywordId}`}
-                  keywordId={Number(keywordId)}
-                />
-              ))}
-            </div>
-          )}
-          {(slider.type === DiscoverSliderType.TMDB_NETWORK ||
-            slider.type === DiscoverSliderType.TMDB_STUDIO) && (
-            <CompanyTag
-              type={
-                slider.type === DiscoverSliderType.TMDB_STUDIO
-                  ? 'studio'
-                  : 'network'
-              }
-              companyId={Number(slider.data)}
-            />
-          )}
-          {(slider.type === DiscoverSliderType.TMDB_TV_GENRE ||
-            slider.type === DiscoverSliderType.TMDB_MOVIE_GENRE) && (
-            <GenreTag
-              type={
-                slider.type === DiscoverSliderType.TMDB_MOVIE_GENRE
-                  ? 'movie'
-                  : 'tv'
-              }
-              genreId={Number(slider.data)}
-            />
-          )}
-          {slider.type === DiscoverSliderType.TMDB_SEARCH && (
-            <Tag iconSvg={<MagnifyingGlassIcon />}>{slider.data}</Tag>
-          )}
-        </div>
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center gap-1">
           {!slider.isBuiltIn && (
             <>
-              {!isEditing ? (
-                <Button
-                  buttonType="warning"
-                  buttonSize="sm"
-                  onClick={() => {
-                    setIsEditing(true);
-                  }}
-                >
-                  <PencilIcon />
-                  <span>{intl.formatMessage(globalMessages.edit)}</span>
-                </Button>
-              ) : (
-                <Button
-                  buttonType="default"
-                  buttonSize="sm"
-                  onClick={() => {
-                    setIsEditing(false);
-                  }}
-                >
-                  <ArrowUturnLeftIcon />
-                  <span>{intl.formatMessage(globalMessages.cancel)}</span>
-                </Button>
-              )}
+              <Button
+                buttonType={isEditing ? 'default' : 'warning'}
+                buttonSize="sm"
+                onClick={() => setIsEditing(!isEditing)}
+                aria-expanded={isEditing}
+              >
+                {isEditing ? <ArrowUturnLeftIcon /> : <PencilIcon />}
+                <span>
+                  {intl.formatMessage(
+                    isEditing ? globalMessages.cancel : globalMessages.edit
+                  )}
+                </span>
+              </Button>
               <Button
                 data-testid="discover-slider-remove-button"
                 buttonType="danger"
                 buttonSize="sm"
-                onClick={() => {
-                  deleteSlider();
-                }}
+                onClick={() => setConfirmDelete(true)}
               >
                 <XMarkIcon />
                 <span>{intl.formatMessage(messages.remove)}</span>
               </Button>
             </>
           )}
-          <div className="absolute right-14 top-4 flex px-2 md:relative md:right-0 md:top-0">
-            <button
-              className={'hover:text-white disabled:text-gray-800'}
-              onClick={() =>
-                onPositionUpdate(Number(slider.id), Position.Above, true)
-              }
-              disabled={disableUpButton}
-            >
-              <ChevronUpIcon className="h-7 w-7 md:h-6 md:w-6" />
-            </button>
-            <button
-              className={'hover:text-white disabled:text-gray-800'}
-              onClick={() =>
-                onPositionUpdate(Number(slider.id), Position.Below, true)
-              }
-              disabled={disableDownButton}
-            >
-              <ChevronDownIcon className="h-7 w-7 md:h-6 md:w-6" />
-            </button>
-          </div>
-          <div className="absolute right-4 top-4 flex-1 text-right md:relative md:right-0 md:top-0">
-            <Tooltip content={intl.formatMessage(messages.enable)}>
-              <div>
-                <SlideCheckbox
-                  onClick={() => {
-                    onEnable();
-                  }}
-                  checked={slider.enabled}
-                />
-              </div>
-            </Tooltip>
-          </div>
+          {arrow(-1)}
+          {arrow(1)}
+          <SlideCheckbox
+            onClick={onEnable}
+            checked={slider.enabled}
+            aria-label={intl.formatMessage(messages.enable, { title })}
+          />
         </div>
       </div>
       {isEditing ? (
         <div className="p-4">
           <CreateSlider
-            onCreate={() => {
-              onDelete();
-              setIsEditing(false);
-            }}
             slider={slider}
+            onDone={() => {
+              setIsEditing(false);
+              onChanged();
+            }}
           />
         </div>
       ) : (
-        <div className={`-mt-6 p-4 ${!slider.enabled ? 'opacity-50' : ''}`}>
-          {children}
+        <div className={`-mt-6 p-4 ${slider.enabled ? '' : 'opacity-50'}`}>
+          <SliderFor slider={slider} editing />
         </div>
+      )}
+      {confirmDelete && (
+        <DiscoverModal
+          title={intl.formatMessage(messages.removeTitle, { title })}
+          onCancel={() => setConfirmDelete(false)}
+          onOk={deleteSlider}
+          okText={intl.formatMessage(messages.remove)}
+          okButtonType="danger"
+        >
+          {intl.formatMessage(messages.removeText)}
+        </DiscoverModal>
       )}
     </div>
   );

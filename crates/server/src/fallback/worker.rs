@@ -9,7 +9,7 @@ use std::{
 };
 
 use cratearr_fallback::{
-    Candidate, Downloaded, Error as FallbackError, Tags, Verdict, WantedAlbum, WantedTrack,
+    Candidate, Downloaded, Error as FallbackError, Link, Tags, Verdict, WantedAlbum, WantedTrack,
     join_inside, tag, track_path,
 };
 use cratearr_metadata::MusicId;
@@ -36,6 +36,7 @@ pub struct Job {
     pub wanted: Option<String>,
     pub meta: Option<String>,
     pub candidates: Option<String>,
+    pub link: Option<String>,
     pub chosen: Option<i64>,
     pub match_score: Option<f64>,
     pub codec: Option<String>,
@@ -197,9 +198,47 @@ fn describe(error: &FallbackError) -> String {
         FallbackError::Unavailable(reason) => format!("Not available: {}", safe_message(reason)),
         FallbackError::Cancelled => "Cancelled.".into(),
         FallbackError::TimedOut => "YouTube took too long to answer.".into(),
-        FallbackError::Failed(reason) => safe_message(reason),
+        FallbackError::Link(reason) | FallbackError::Failed(reason) => safe_message(reason),
         FallbackError::Io(_) => "A file could not be written.".into(),
     }
+}
+
+/// What to tell a person when their link did not work.
+fn describe_link(error: &FallbackError) -> String {
+    match error {
+        FallbackError::Unavailable(reason) => {
+            format!("The link is not available: {}", safe_message(reason))
+        }
+        FallbackError::Failed(reason) => {
+            format!("The link could not be read: {}", safe_message(reason))
+        }
+        other => describe(other),
+    }
+}
+
+/// A link that gave nothing: back to the earlier matches with the reason, or
+/// failed when there are none. The link is not kept.
+async fn link_error(state: &AppState, job: &Job, message: &str) -> anyhow::Result<()> {
+    if job.candidates().is_empty() {
+        fail(state, job.id, message).await;
+        return Ok(());
+    }
+    let message = safe_message(message);
+    let changed = sqlx::query(
+        "UPDATE download_job SET state = 'review', last_error = ?, link = NULL,
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')
+         WHERE id = ? AND state = 'matching'",
+    )
+    .bind(&message)
+    .bind(job.id)
+    .execute(&state.db)
+    .await?;
+    if changed.rows_affected() == 1 {
+        tracing::warn!(job = job.id, message, "a link did not work");
+        finished(state, job.id, "error", &message).await;
+        state.wake.all();
+    }
+    Ok(())
 }
 
 /// Ends a job with an error, unless a person already ended it.
@@ -364,19 +403,46 @@ async fn matching(state: &AppState, job: &Job) -> anyhow::Result<()> {
             .collect(),
     };
     let handle = state.fallback.handle(state).await;
-    let found = handle.find_cancellable(&wanted, &token).await;
-    let candidates = match found {
+    let link = match job.link.as_deref().map(Link::parse) {
+        Some(Ok(link)) => Some(link),
+        Some(Err(_)) => {
+            fail(state, job.id, "The stored link is not valid.").await;
+            return Ok(());
+        }
+        None => None,
+    };
+    let found = match &link {
+        Some(link) => handle
+            .load_link(link, &wanted, &token)
+            .await
+            .map(|found| vec![found]),
+        None => handle.find_cancellable(&wanted, &token).await,
+    };
+    let mut candidates = match found {
         Ok(candidates) => candidates,
         Err(FallbackError::Blocked { reason, .. }) => {
             pause(state, &safe_message(&reason)).await;
             return Ok(());
         }
         Err(FallbackError::Cancelled) => return Ok(()),
+        Err(error) if link.is_some() => {
+            link_error(state, job, &describe_link(&error)).await?;
+            return Ok(());
+        }
         Err(error) => {
             fail(state, job.id, &describe(&error)).await;
             return Ok(());
         }
     };
+    if link.is_some() {
+        // The link's match is first; earlier ones stay below, without it twice.
+        let url = candidates[0].url.clone();
+        candidates.extend(
+            job.candidates()
+                .into_iter()
+                .filter(|earlier| !earlier.from_link && earlier.url != url),
+        );
+    }
     let meta = Meta {
         genre: info.genres.first().cloned(),
         label: Some(info.label.clone()).filter(|label| !label.is_empty()),
@@ -386,6 +452,8 @@ async fn matching(state: &AppState, job: &Job) -> anyhow::Result<()> {
     let best = candidates.first();
     let verdict = best.map_or(Verdict::Fail, Candidate::verdict);
     let (next, chosen) = match verdict {
+        // A person chose the link and looks at what it gave, whatever the score
+        _ if link.is_some() => ("review", None),
         // A match that lacks a track is never downloaded without a person
         Verdict::Download
             if lengths_known
@@ -418,7 +486,7 @@ async fn matching(state: &AppState, job: &Job) -> anyhow::Result<()> {
     if saved.rows_affected() == 0 {
         return Ok(());
     }
-    if next == "review" {
+    if next == "review" && link.is_none() {
         let message = Message {
             title: format!("Needs review: {}", artist.title),
             text: format!("The match for {} needs a person to check it.", album.title),

@@ -14,7 +14,8 @@ fn failed(error: cratearr_lidarr::Error) -> Error {
     Error::Unavailable(format!("Lidarr: {error}"))
 }
 
-fn image(images: Option<&Vec<Image>>, kind: &str) -> Option<String> {
+/// The picture of this kind (`cover` for an album), as the browser loads it.
+pub fn cover(images: Option<&Vec<Image>>, kind: &str) -> Option<String> {
     let image = images?.iter().find(|image| image.cover_type == kind)?;
     let url = image.remote_url.as_ref()?;
     // The Cover Art Archive also has a small version, a quarter of the size.
@@ -83,7 +84,7 @@ fn artist_summary(artist: &LidarrArtist) -> ArtistSummary {
     ArtistSummary {
         id: MusicId::Mbid(artist.foreign_artist_id.clone()).to_string(),
         name: artist.artist_name.clone(),
-        image: image(artist.images.as_ref(), "poster"),
+        image: cover(artist.images.as_ref(), "poster"),
         disambiguation: artist.disambiguation.clone().unwrap_or_default(),
     }
 }
@@ -100,7 +101,7 @@ fn album_summary(album: &LidarrAlbum) -> AlbumSummary {
             id: MusicId::Mbid(artist.foreign_artist_id).to_string(),
             name: artist.artist_name,
         },
-        image: image(album.images.as_ref(), "cover"),
+        image: cover(album.images.as_ref(), "cover"),
         disambiguation: album.disambiguation.clone().unwrap_or_default(),
         release_date: album.release_date.as_deref().and_then(date),
         album_type: match kind.as_str() {
@@ -137,7 +138,7 @@ pub async fn artist(lidarr: &Lidarr, mbid: &str) -> Result<Artist> {
     Ok(Artist {
         summary: artist_summary(artist),
         source: Source::Lidarr,
-        backdrop: image(artist.images.as_ref(), "fanart"),
+        backdrop: cover(artist.images.as_ref(), "fanart"),
         overview_source: (!overview.is_empty()).then_some(Source::Lidarr),
         overview,
         genres: artist.genres.clone().unwrap_or_default(),

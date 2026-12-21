@@ -55,6 +55,8 @@ export interface PublicSettingsResponse {
     plexClientIdentifier: string;
     /** The fallback is on and available. */
     fallbackEnabled: boolean;
+    /** A Last.fm key is set. */
+    lastfmEnabled: boolean;
 }
 export interface CacheItem {
     id: string;

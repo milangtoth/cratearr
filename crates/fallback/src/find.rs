@@ -9,9 +9,9 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     Candidate, Error, Fallback, WantedAlbum, WantedTrack,
     runner::{self, Output, Spec},
-    score::{self, Found, clean_channel, score_album, score_tracks},
+    score::{self, Found, clean_album_title, clean_channel, score_album, score_link, score_tracks},
     titles::{similarity, variants},
-    urls::{self, AlbumRef},
+    urls::{self, AlbumRef, Link},
 };
 
 /// Album pages looked at per search, and candidates returned.
@@ -20,6 +20,8 @@ const MAX_ALBUMS: usize = 5;
 const MAX_SONGS: usize = 3;
 /// A candidate this good ends the search early (saves YouTube calls).
 const GOOD_ENOUGH: f64 = 0.95;
+/// Most tracks read from a link's playlist.
+const MAX_LINK_TRACKS: usize = 200;
 /// Titles skipped in playlists.
 const GONE: &[&str] = &["[private video]", "[deleted video]"];
 
@@ -81,6 +83,61 @@ impl Fallback {
         candidates.sort_by(|a, b| b.score.total_cmp(&a.score));
         candidates.truncate(MAX_ALBUMS);
         Ok(candidates)
+    }
+
+    /// Reads the tracks behind a link a person chose and pairs them with the
+    /// wanted ones. The result is always for a person to look at.
+    pub async fn load_link(
+        &self,
+        link: &Link,
+        album: &WantedAlbum,
+        cancel: &CancellationToken,
+    ) -> Result<Candidate, Error> {
+        // Which address to read: a song opened from a list means the list,
+        // unless the album has one track.
+        let single = album.tracks.len() == 1;
+        let (url, video) = match link {
+            Link::Video { id, list } => match list {
+                Some(list) if !single => (urls::list_url(list), None),
+                _ => (urls::watch_url(id), Some(id)),
+            },
+            other => (other.canonical(), None),
+        };
+        if video.is_some() && !single {
+            return Err(Error::Link(format!(
+                "This link is a single video, but the album has {} tracks.",
+                album.tracks.len()
+            )));
+        }
+        if album.tracks.is_empty() {
+            return Err(Error::Failed("the album has no tracks".into()));
+        }
+        if video.is_some() {
+            let json = self.lookup(&url, false, 0, cancel).await?;
+            let found = Found {
+                url: url.clone(),
+                title: Entry(&json)
+                    .str("track")
+                    .or_else(|| Entry(&json).str("title"))
+                    .ok_or_else(|| Error::Link("The link has no readable title.".into()))?,
+                duration_s: Entry(&json).seconds(),
+                channel: Entry(&json).channel(),
+            };
+            return Ok(score_link(album, None, url, &[found]));
+        }
+        let json = self.lookup(&url, true, MAX_LINK_TRACKS, cancel).await?;
+        let found = found_tracks(&json);
+        if found.is_empty() {
+            return Err(Error::Link("The link has no tracks we can read.".into()));
+        }
+        let page = Entry(&json);
+        let title = page.str("title").map(|t| clean_album_title(&t));
+        // The same address as a search result gives, so duplicates can be dropped.
+        let url = page
+            .str("id")
+            .and_then(|id| AlbumRef::from_playlist_id(&id))
+            .map_or(url, |reference| reference.url());
+        Ok(score_link(album, title.as_deref(), url, &found))
     }
 
     /// Searches `#songs` for every wanted track. Only results from the
@@ -309,13 +366,9 @@ fn entries(json: &Value) -> Vec<Entry<'_>> {
         .unwrap_or_default()
 }
 
-/// Scores an album playlist answer. `None` if it is not an album playlist.
-fn album_candidate(wanted: &WantedAlbum, json: &Value) -> Option<Candidate> {
-    let page = Entry(json);
-    let id = page.str("id")?;
-    let reference = AlbumRef::from_playlist_id(&id)?;
-    let title = page.str("title")?;
-    let found: Vec<Found> = entries(json)
+/// The readable tracks of a playlist answer, with rebuilt addresses.
+fn found_tracks(json: &Value) -> Vec<Found> {
+    entries(json)
         .iter()
         .filter_map(|entry| {
             let id = urls::watch_id(&entry.url()?)?;
@@ -330,7 +383,16 @@ fn album_candidate(wanted: &WantedAlbum, json: &Value) -> Option<Candidate> {
                 channel: entry.channel(),
             })
         })
-        .collect();
+        .collect()
+}
+
+/// Scores an album playlist answer. `None` if it is not an album playlist.
+fn album_candidate(wanted: &WantedAlbum, json: &Value) -> Option<Candidate> {
+    let page = Entry(json);
+    let id = page.str("id")?;
+    let reference = AlbumRef::from_playlist_id(&id)?;
+    let title = page.str("title")?;
+    let found = found_tracks(json);
     if found.is_empty() {
         return None;
     }

@@ -38,6 +38,7 @@ pub async fn job_view(state: &AppState, job: &Job, detail: bool) -> sqlx::Result
         "tracksTotal": job.tracks_total,
         "tracksDone": job.tracks_done,
         "error": job.last_error,
+        "candidateCount": job.candidates().len(),
         "codec": job.codec,
         "bitrateKbps": job.bitrate_kbps,
         "createdAt": job.created_at,
@@ -57,6 +58,7 @@ pub async fn job_view(state: &AppState, job: &Job, detail: bool) -> sqlx::Result
             })
             .collect();
         view["candidates"] = json!(job.candidates());
+        view["link"] = json!(job.link);
     }
     Ok(view)
 }

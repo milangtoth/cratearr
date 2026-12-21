@@ -45,6 +45,12 @@ const messages = defineMessages('components.Fallback.ReviewModal', {
   loadError: "The matches can't be loaded right now.",
   download: 'Download this one',
   reject: 'Reject',
+  useLink: 'Use a Link',
+  yourLink: 'Your link',
+  position: 'Paired by position',
+  linkError: 'The last link did not work: {error}',
+  explanationOver:
+    'This job ended, but it still holds these matches. You can download one of them for {album}, or use a link to another album.',
 });
 
 /** `4:05` */
@@ -59,6 +65,7 @@ type Difference =
   | { kind: 'missing' }
   | { kind: 'length'; seconds: number }
   | { kind: 'weak' }
+  | { kind: 'position' }
   | { kind: 'ok' };
 
 export const compareTrack = (
@@ -66,6 +73,7 @@ export const compareTrack = (
   found: SourceTrack | null
 ): Difference => {
   if (!found) return { kind: 'missing' };
+  if (found.byPosition) return { kind: 'position' };
   if (wanted.durationS != null && found.durationS != null) {
     const seconds = found.durationS - wanted.durationS;
     if (Math.abs(seconds) > LENGTH_TOLERANCE_S)
@@ -115,6 +123,16 @@ const TrackRow = ({
               )}`,
             })
           : '',
+      style: 'font-semibold text-yellow-300',
+    },
+    position: {
+      icon: (
+        <ExclamationTriangleIcon
+          className="h-5 w-5 text-yellow-400"
+          aria-hidden
+        />
+      ),
+      text: intl.formatMessage(messages.position),
       style: 'font-semibold text-yellow-300',
     },
     weak: {
@@ -203,7 +221,7 @@ const CandidateView = ({
   );
   const missing = differences.filter(({ kind }) => kind === 'missing').length;
   const differing = differences.filter(
-    ({ kind }) => kind === 'length' || kind === 'weak'
+    ({ kind }) => kind === 'length' || kind === 'weak' || kind === 'position'
   ).length;
 
   return (
@@ -221,6 +239,11 @@ const CandidateView = ({
             score: intl.formatNumber(candidate.score, { style: 'percent' }),
           })}
         </span>
+        {candidate.fromLink && (
+          <span className="rounded border border-indigo-400 px-1.5 text-xs text-indigo-200">
+            {intl.formatMessage(messages.yourLink)}
+          </span>
+        )}
         {candidate.byTrack && (
           <span className="rounded border border-gray-500 px-1.5 text-xs text-gray-300">
             {intl.formatMessage(messages.byTrack)}
@@ -285,10 +308,17 @@ interface ReviewModalProps {
   onClose: () => void;
   /** After the choice, to reload the list */
   onChange: () => void;
+  /** Opens the dialog for a link, when none of the matches is right. */
+  onUseLink: () => void;
 }
 
 /** The wanted tracks beside what a candidate offers, for a manager to accept or reject. */
-const ReviewModal = ({ jobId, onClose, onChange }: ReviewModalProps) => {
+const ReviewModal = ({
+  jobId,
+  onClose,
+  onChange,
+  onUseLink,
+}: ReviewModalProps) => {
   const intl = useIntl();
   const [chosen, setChosen] = useState(0);
   const { data, error } = useSWR<FallbackJobDetail>(
@@ -299,6 +329,8 @@ const ReviewModal = ({ jobId, onClose, onChange }: ReviewModalProps) => {
   );
   const { running, run } = useFallbackActions(onChange);
   const candidate = data?.candidates[chosen];
+  const over = data?.state === 'failed' || data?.state === 'cancelled';
+  const canChange = data?.state === 'review' || over;
 
   const finish = async (action: 'accept' | 'cancel') => {
     const done = await run(
@@ -327,20 +359,35 @@ const ReviewModal = ({ jobId, onClose, onChange }: ReviewModalProps) => {
         onOk={candidate ? () => finish('accept') : undefined}
         okText={intl.formatMessage(messages.download)}
         okDisabled={running !== null}
-        onSecondary={candidate ? () => finish('cancel') : undefined}
+        onSecondary={
+          candidate && data?.state === 'review'
+            ? () => finish('cancel')
+            : undefined
+        }
         secondaryText={intl.formatMessage(messages.reject)}
         secondaryButtonType="danger"
         secondaryDisabled={running !== null}
+        onTertiary={canChange ? onUseLink : undefined}
+        tertiaryText={intl.formatMessage(messages.useLink)}
+        tertiaryDisabled={running !== null}
       >
         {!data && !error && <LoadingSpinner />}
         {error && !data && <p>{intl.formatMessage(messages.loadError)}</p>}
         {data && (
           <>
             <p>
-              {intl.formatMessage(messages.explanation, {
-                album: <strong key="album">{data.album.title}</strong>,
-              })}
+              {intl.formatMessage(
+                over ? messages.explanationOver : messages.explanation,
+                { album: <strong key="album">{data.album.title}</strong> }
+              )}
             </p>
+            {data.error && data.state === 'review' && (
+              <p role="alert" className="mt-3 break-words text-red-400">
+                {intl.formatMessage(messages.linkError, {
+                  error: data.error,
+                })}
+              </p>
+            )}
             {data.candidates.length === 0 && (
               <p className="mt-3">
                 {intl.formatMessage(messages.nocandidates)}
@@ -360,6 +407,8 @@ const ReviewModal = ({ jobId, onClose, onChange }: ReviewModalProps) => {
                     className="!whitespace-normal text-left"
                     onClick={() => setChosen(index)}
                   >
+                    {option.fromLink &&
+                      `${intl.formatMessage(messages.yourLink)}: `}
                     {intl.formatMessage(messages.candidate, {
                       number: index + 1,
                       title: option.title,

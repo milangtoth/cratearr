@@ -1,13 +1,26 @@
 // Copied and adapted from Seerr (https://github.com/seerr-team/seerr) src/components/Slider/index.tsx
 // Copyright (c) 2020 sct and Seerr contributors. MIT License. See THIRD_PARTY_LICENSES.md.
 
-import TitleCard from '@app/components/TitleCard';
+import { PlaceholderCard } from '@app/components/MusicCard';
 import globalMessages from '@app/i18n/globalMessages';
+import defineMessages from '@app/utils/defineMessages';
 import { ChevronLeftIcon, ChevronRightIcon } from '@heroicons/react/24/outline';
 import { useSpring } from '@react-spring/web';
 import { debounce } from 'lodash';
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { useIntl } from 'react-intl';
+
+const messages = defineMessages('components.Slider', {
+  previous: 'Previous',
+  next: 'Next',
+});
+
+/** What a card slider shows while it loads. */
+export const SliderPlaceholder = () => (
+  <div className="w-36 md:w-44">
+    <PlaceholderCard />
+  </div>
+);
 
 interface SliderProps {
   sliderKey: string;
@@ -29,7 +42,7 @@ const Slider = ({
   isLoading,
   isEmpty = false,
   emptyMessage,
-  placeholder = <TitleCard.Placeholder />,
+  placeholder = <SliderPlaceholder />,
 }: SliderProps) => {
   const intl = useIntl();
   const containerRef = useRef<HTMLDivElement>(null);
@@ -156,6 +169,7 @@ const Slider = ({
           onClick={() => slide(Direction.LEFT)}
           disabled={scrollPos.isStart}
           type="button"
+          aria-label={intl.formatMessage(messages.previous)}
         >
           <ChevronLeftIcon className="h-6 w-6" />
         </button>
@@ -166,6 +180,7 @@ const Slider = ({
           onClick={() => slide(Direction.RIGHT)}
           disabled={scrollPos.isEnd}
           type="button"
+          aria-label={intl.formatMessage(messages.next)}
         >
           <ChevronRightIcon className="h-6 w-6" />
         </button>

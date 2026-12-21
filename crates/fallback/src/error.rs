@@ -17,6 +17,9 @@ pub enum Error {
     /// Total time or time without output ran out.
     #[error("timed out")]
     TimedOut,
+    /// Something is wrong with a link a person gave (a sentence for them).
+    #[error("{0}")]
+    Link(String),
     #[error("{0}")]
     Failed(String),
     #[error(transparent)]

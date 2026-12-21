@@ -479,6 +479,14 @@ async fn save_profile(
     if !actor.may_modify(&user) {
         return Err(not_allowed());
     }
+    let region = body.discover_region.as_deref().unwrap_or_default().trim();
+    // Empty: the main setting's. `all`: worldwide.
+    let region = if region.eq_ignore_ascii_case("all") {
+        "all".to_owned()
+    } else {
+        cratearr_metadata::regions::chosen(region)
+            .ok_or_else(|| ApiError::bad_request("Choose a country from the list."))?
+    };
     // An empty email keeps the old one, or a password would have no name to go with it.
     let user: User = sqlx::query_as(
         "UPDATE user SET username = ?, email = coalesce(?, email), locale = ?, discover_region = ?,
@@ -488,7 +496,7 @@ async fn save_profile(
     .bind(trimmed(body.username))
     .bind(trimmed(body.email))
     .bind(body.locale.unwrap_or_default())
-    .bind(body.discover_region.unwrap_or_default())
+    .bind(region)
     .bind(id)
     .fetch_one(&state.db)
     .await

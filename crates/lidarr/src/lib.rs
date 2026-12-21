@@ -215,6 +215,8 @@ pub struct SyncedAlbum {
     pub album_type: Option<String>,
     pub release_date: Option<String>,
     pub monitored: bool,
+    /// When Lidarr got to know the album
+    pub added: Option<String>,
     pub images: Option<Vec<Image>>,
     pub statistics: Option<Statistics>,
 }
@@ -519,6 +521,13 @@ impl Lidarr {
     /// What happened since `date` (ISO time, UTC).
     pub async fn history_since(&self, date: &str) -> Result<Vec<HistoryItem>, Error> {
         self.big("history/since", &[("date", date)]).await
+    }
+
+    /// When files of an album were imported since `date`: one entry for each file.
+    pub async fn imports_since(&self, date: &str) -> Result<Vec<HistoryItem>, Error> {
+        // 3 is `trackFileImported`
+        let query = [("date", date), ("eventType", "3")];
+        self.big("history/since", &query).await
     }
 
     pub async fn queue(&self) -> Result<Vec<QueueItem>, Error> {

@@ -41,6 +41,7 @@ const defaultSettings = {
   versionCheck: true,
   plexClientIdentifier: '',
   fallbackEnabled: false,
+  lastfmEnabled: false,
 };
 
 export const SettingsContext = React.createContext<SettingsContextProps>({

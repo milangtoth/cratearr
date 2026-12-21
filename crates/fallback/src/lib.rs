@@ -25,6 +25,7 @@ pub use health::ytdlp_age_days;
 pub use naming::{clean_file_name, join_inside, track_path};
 pub use tags::{Tags, tag};
 pub use tokio_util::sync::CancellationToken;
+pub use urls::{Link, LinkError};
 
 /// The external programs. Bare names are looked up on `PATH`.
 #[derive(Debug, Clone)]
@@ -185,6 +186,9 @@ pub struct SourceTrack {
     pub duration_s: Option<u32>,
     pub channel: Option<String>,
     pub score: f64,
+    /// Paired with its wanted track by position only, so a person must check it.
+    #[serde(default)]
+    pub by_position: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -199,6 +203,9 @@ pub struct Candidate {
     /// In the order of the wanted tracks; `None` where nothing matched.
     pub tracks: Vec<Option<SourceTrack>>,
     pub notes: Vec<String>,
+    /// Made from a link a person gave. Jobs stored before this existed lack it.
+    #[serde(default)]
+    pub from_link: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

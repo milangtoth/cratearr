@@ -35,25 +35,44 @@ impl Api {
     }
 
     pub async fn get<T: DeserializeOwned>(&self, path: &str, query: &[(&str, &str)]) -> Result<T> {
+        self.get_with(path, query, &[]).await
+    }
+
+    /// Like `get`, with extra request headers.
+    pub async fn get_with<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> Result<T> {
         self.guard.acquire().await.map_err(|_| {
             Error::Unavailable(format!(
                 "{} is paused after errors or for its rate limit",
                 self.name
             ))
         })?;
-        let result = self.request(path, query).await;
+        let result = self.request(path, query, headers).await;
         self.guard
             .record(!matches!(result, Err(Error::Unavailable(_))));
         serde_json::from_value(result?).map_err(|error| self.failed(&error))
     }
 
-    async fn request(&self, path: &str, query: &[(&str, &str)]) -> Result<Value> {
+    async fn request(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+        headers: &[(&str, &str)],
+    ) -> Result<Value> {
         let mut url = self.base.join(path).map_err(|error| self.failed(&error))?;
         if !query.is_empty() {
             url.query_pairs_mut().extend_pairs(query);
         }
         // `without_url`: the address can hold an API key, and errors are logged.
-        let response = http::send(self.http.get(url), Retry::Idempotent)
+        let mut request = self.http.get(url);
+        for (name, value) in headers {
+            request = request.header(*name, *value);
+        }
+        let response = http::send(request, Retry::Idempotent)
             .await
             .map_err(|error| self.failed(&error.without_url()))?;
         let status = response.status();

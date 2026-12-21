@@ -43,8 +43,7 @@ const Search = () => {
     firstResultData,
   } = useDiscover<SearchResult, { source: MusicSource }>(
     query ? '/api/v1/search' : null,
-    { query },
-    { hideAvailable: false, hideBlocklisted: false, hideRequested: false }
+    { query }
   );
   const isLoading = !!query && (isLoadingInitialData || isLoadingMore);
   useVerticalScroll(fetchMore, !isLoading && !isEmpty && !isReachingEnd);

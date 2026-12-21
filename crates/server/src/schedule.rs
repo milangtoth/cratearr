@@ -10,7 +10,7 @@ use std::{
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::{AppState, auth::now, fallback, images, sync};
+use crate::{AppState, auth::now, fallback, images, sliders, sync};
 
 const DAY: i64 = 24 * 60 * 60;
 /// How long after a failure a job runs again, unless it is due sooner
@@ -33,7 +33,7 @@ struct Def {
     at_startup: bool,
 }
 
-const JOBS: [Def; 7] = [
+const JOBS: [Def; 8] = [
     Def {
         id: "lidarr-scan",
         name: "Lidarr library scan",
@@ -81,6 +81,14 @@ const JOBS: [Def; 7] = [
         schedule: "0 0 2 * * *",
         when: When::Daily(2 * 3600),
         at_startup: false,
+    },
+    Def {
+        id: "discover-refresh",
+        name: "Discover charts and new releases",
+        interval: "hours",
+        schedule: "0 0 */6 * * *",
+        when: When::Every(6 * 3600),
+        at_startup: true,
     },
     Def {
         id: "cache-clean-up",
@@ -305,6 +313,7 @@ pub async fn execute(state: &AppState, id: &str, forced: bool) -> anyhow::Result
             }
             Ok(())
         }
+        "discover-refresh" => discover_refresh(state).await,
         "cache-clean-up" => {
             state.catalog.clean_up().await?;
             let dir = state.image_dir.clone();
@@ -313,6 +322,40 @@ pub async fn execute(state: &AppState, id: &str, forced: bool) -> anyhow::Result
         }
         _ => Ok(()),
     }
+}
+
+/// At most this many countries are refreshed at once.
+const MAX_REGIONS: usize = 10;
+
+/// Fills the caches of the Discover page for the countries that people use, so
+/// that its pages are quick.
+async fn discover_refresh(state: &AppState) -> anyhow::Result<()> {
+    let main = state.settings.main().await.discover_region;
+    let own: Vec<String> = sqlx::query_scalar("SELECT DISTINCT discover_region FROM user")
+        .fetch_all(&state.db)
+        .await?;
+    let mut regions: Vec<String> = Vec::new();
+    // A user without a country sees the main setting's, or the worldwide chart.
+    let default = cratearr_metadata::regions::code(main.trim()).unwrap_or_default();
+    let used = std::iter::once(default).chain(
+        own.iter()
+            .map(|own| crate::discover::user_region(own, &main)),
+    );
+    for region in used {
+        // Countries without a chart of their own share the worldwide one.
+        let same = |other: &String| {
+            let chart = cratearr_metadata::regions::playlist;
+            let store = cratearr_metadata::regions::storefront;
+            chart(other) == chart(&region) && store(other) == store(&region)
+        };
+        if !regions.iter().any(same) && regions.len() < MAX_REGIONS {
+            regions.push(region);
+        }
+    }
+    let custom = sliders::custom(&state.db).await?;
+    let errors = state.catalog.refresh_discover(&regions, &custom).await;
+    anyhow::ensure!(errors.is_empty(), "{}", errors.join("; "));
+    Ok(())
 }
 
 /// Downloads are worth asking about while a request waits for its files, or

@@ -17,6 +17,7 @@ fn track(id: &str) -> SourceTrack {
         duration_s: Some(213),
         channel: Some("Daft Punk".into()),
         score: 1.0,
+        by_position: false,
     }
 }
 

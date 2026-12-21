@@ -1,10 +1,6 @@
-import Placeholder from '@app/components/Placeholder';
+import DiscoverArtists from '@app/components/Discover/DiscoverArtists';
 import type { NextPage } from 'next';
 
-const DiscoverArtistsPage: NextPage = () => (
-  <Placeholder title="Artists" milestone="M6">
-    Popular and related artists.
-  </Placeholder>
-);
+const DiscoverArtistsPage: NextPage = () => <DiscoverArtists />;
 
 export default DiscoverArtistsPage;

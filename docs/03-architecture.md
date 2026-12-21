@@ -91,8 +91,8 @@ it to help.
   has no pages and returns 10 to 20 results. Every result page comes from one
   source, so pages never mix identities. The response names the source.
 - **Detail pages** use the provider in the item's ID: `mbid:<uuid>` from Lidarr,
-  `deezer:<id>` or `apple:<id>`. Discover (M6) uses Deezer and Last.fm, because
-  Lidarr has no charts. Last.fm fills in a missing biography or genres.
+  `deezer:<id>` or `apple:<id>`. Discover uses Deezer (country chart
+  playlists, genres), Apple (new releases) and Last.fm, because Lidarr has no charts. Last.fm fills in a missing biography or genres.
 - **What Lidarr lacks.** Its lookups have no discography and no track lists. Its
   artists link to their Deezer page, so the discography and related artists
   come from there. Without a link, we show the albums that a Lidarr search for the

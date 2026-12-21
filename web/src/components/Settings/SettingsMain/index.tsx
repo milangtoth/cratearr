@@ -5,6 +5,7 @@ import Button from '@app/components/Common/Button';
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import PageTitle from '@app/components/Common/PageTitle';
 import SensitiveInput from '@app/components/Common/SensitiveInput';
+import RegionSelector from '@app/components/RegionSelector';
 import CopyButton from '@app/components/Settings/CopyButton';
 import { availableLanguages } from '@app/context/LanguageContext';
 import useLocale from '@app/hooks/useLocale';
@@ -12,6 +13,7 @@ import useToasts from '@app/hooks/useToasts';
 import { Permission, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import defineMessages from '@app/utils/defineMessages';
+import { reloadDiscover } from '@app/utils/reloadDiscover';
 import { isValidURL } from '@app/utils/urlValidationHelper';
 import { ArrowDownOnSquareIcon } from '@heroicons/react/24/outline';
 import { ArrowPathIcon } from '@heroicons/react/24/solid';
@@ -42,6 +44,9 @@ const messages = defineMessages('components.Settings.SettingsMain', {
   validationApplicationUrl: 'You must provide a valid URL',
   validationApplicationUrlTrailingSlash: 'URL must not end in a trailing slash',
   locale: 'Display Language',
+  discoverRegion: 'Discover Region',
+  discoverRegionTip:
+    'The country whose charts Discover shows, unless a user picks another.',
 });
 
 const SettingsMain = () => {
@@ -120,6 +125,7 @@ const SettingsMain = () => {
             applicationTitle: data?.applicationTitle,
             applicationUrl: data?.applicationUrl,
             locale: data?.locale ?? 'en',
+            discoverRegion: data?.discoverRegion ?? '',
           }}
           enableReinitialize
           validationSchema={MainSettingsSchema}
@@ -129,8 +135,10 @@ const SettingsMain = () => {
                 applicationTitle: values.applicationTitle,
                 applicationUrl: values.applicationUrl,
                 locale: values.locale,
+                discoverRegion: values.discoverRegion,
               });
               mutate('/api/v1/settings/public');
+              reloadDiscover();
 
               if (setLocale) {
                 setLocale(
@@ -154,7 +162,14 @@ const SettingsMain = () => {
             }
           }}
         >
-          {({ errors, touched, isSubmitting, isValid }) => {
+          {({
+            errors,
+            touched,
+            isSubmitting,
+            isValid,
+            values,
+            setFieldValue,
+          }) => {
             return (
               <Form className="section" data-testid="settings-main-form">
                 {userHasPermission(Permission.ADMIN) && (
@@ -259,6 +274,28 @@ const SettingsMain = () => {
                         ))}
                       </Field>
                     </div>
+                  </div>
+                </div>
+                <div className="form-row">
+                  <label htmlFor="discoverRegion" className="text-label">
+                    {intl.formatMessage(messages.discoverRegion)}
+                  </label>
+                  <div className="form-input-area">
+                    <div className="form-input-field">
+                      <RegionSelector
+                        id="discoverRegion"
+                        name="discoverRegion"
+                        describedBy="discoverRegionTip"
+                        value={values.discoverRegion}
+                        onChange={setFieldValue}
+                      />
+                    </div>
+                    <p
+                      id="discoverRegionTip"
+                      className="mt-2 text-sm text-gray-400"
+                    >
+                      {intl.formatMessage(messages.discoverRegionTip)}
+                    </p>
                   </div>
                 </div>
                 <div className="actions">

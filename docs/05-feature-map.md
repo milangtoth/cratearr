@@ -15,12 +15,12 @@ Reuse column: the Seerr file(s) copied or ported (paths relative to `_reference/
 | Person page / cast & crew | N/A (collaborators may come later via Discogs credits) | — | — |
 | Collections | N/A (box sets are albums) | — | — |
 | Recommendations / Similar | Related artists (Deezer `/related`, Last.fm `similar`) | M2/M6 | C `TvRecommendations`, `MediaSlider` |
-| Discover home sliders | Deezer charts (albums, artists), Deezer editorial new releases, Last.fm top artists/tags, "Recently added" (Lidarr), "Recent requests", genre sliders | M6 | C `Discover/index.tsx`, `MediaSlider`, `RecentRequestsSlider`, `RecentlyAddedSlider`; P `routes/discover.ts`, `entity/DiscoverSlider.ts` |
+| Discover home sliders | Deezer country charts (albums, artists), new releases from Apple's top albums, Last.fm top artists/tags, "Recently added" (Lidarr), "Recent requests", genre sliders | M6 | C `Discover/index.tsx`, `MediaSlider`, `RecentRequestsSlider`, `RecentlyAddedSlider`; P `routes/discover.ts`, `entity/DiscoverSlider.ts` |
 | Trending / Popular / Upcoming | Charts / Popular by region / **New releases** | M6 | C `Discover/Trending.tsx`, `Upcoming.tsx` |
-| Genre list + genre pages | Deezer genres (`/genre`, `/genre/{id}/artists`) | M6 | C `Discover/MovieGenreList`, `GenreCard` |
-| Studio / Network / Keyword sliders | Label (Discogs, optional) / N/A / Last.fm tag | M6 | C `StudioSlider` (→ label) |
+| Genre list + genre pages | Deezer genres (`/genre`, `/chart/{id}/albums`) | M6 | C `Discover/MovieGenreList`, `GenreCard` |
+| Studio / Network / Keyword sliders | Label (Discogs, optional, later) / N/A / Last.fm tag | M6 | C `StudioSlider` (→ label) |
 | Custom sliders (admin-created) | Same, with music slider types (genre, tag, label, search) | M6 | C `CreateSlider`, `DiscoverSliderEdit`; P `routes/settings/discover.ts` |
-| Discover filters (`FilterSlideover`) | Filter by record type, year range, genre | M6 | C `Discover/FilterSlideover` |
+| Discover filters (`FilterSlideover`) | Genre only; the chart lists have no type or year | M6 | C `Discover/FilterSlideover` |
 | Region setting | Deezer chart country | M6 | C `RegionSelector` |
 | Plex watchlist slider / sync | N/A initially (possible "followed artists") | — | — |
 | Ratings (RT/IMDb) | N/A (Last.fm listeners/playcount shown instead) | M6 | — |

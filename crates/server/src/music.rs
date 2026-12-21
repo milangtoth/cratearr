@@ -75,7 +75,11 @@ fn parse(id: &str) -> ApiResult<MusicId> {
 }
 
 /// Adds to one item or each of a list whether it was requested.
-async fn with_status(state: &AppState, viewer: &User, music: impl Serialize) -> ApiResult<Value> {
+pub async fn with_status(
+    state: &AppState,
+    viewer: &User,
+    music: impl Serialize,
+) -> ApiResult<Value> {
     let mut music = json!(music);
     let manages = viewer.can(Permission::ManageRequests);
     let mut lookup = Viewer::new(&state.db, &state.downloads, manages);

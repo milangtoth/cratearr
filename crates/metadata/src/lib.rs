@@ -9,6 +9,7 @@ pub mod images;
 pub mod itunes;
 pub mod lastfm;
 pub mod lidarr;
+pub mod regions;
 pub mod wikidata;
 
 use std::{fmt, str::FromStr};
@@ -179,10 +180,6 @@ pub fn same_title<'a>(
     album: &AlbumSummary,
     discography: &'a [AlbumSummary],
 ) -> Option<&'a AlbumSummary> {
-    let plain = |title: &str| -> String {
-        let letters = title.chars().filter(|char| char.is_alphanumeric());
-        letters.flat_map(char::to_lowercase).collect()
-    };
     let year = |album: &AlbumSummary| album.release_date.as_ref().map(|date| date[..4].to_owned());
     let title = plain(&album.title);
     if title.is_empty() {
@@ -197,6 +194,18 @@ pub fn same_title<'a>(
                 year(other) != year(album),
             )
         })
+}
+
+/// Only the letters and digits, in lower case: how strictly two titles or names
+/// are compared.
+pub fn plain(text: &str) -> String {
+    let letters = text.chars().filter(|char| char.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
+}
+
+/// Deezer and Apple credit compilations to this artist, in the language of the caller.
+pub fn is_various(name: &str) -> bool {
+    plain(name) == "variousartists"
 }
 
 /// Dates that providers use for "unknown", or that are too short, become `None`.

@@ -5,6 +5,7 @@ import Badge from '@app/components/Common/Badge';
 import Button from '@app/components/Common/Button';
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import PageTitle from '@app/components/Common/PageTitle';
+import RegionSelector from '@app/components/RegionSelector';
 import { availableLanguages } from '@app/context/LanguageContext';
 import useLocale from '@app/hooks/useLocale';
 import useSettings from '@app/hooks/useSettings';
@@ -13,6 +14,7 @@ import { Permission, UserType, useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import ErrorPage from '@app/pages/_error';
 import defineMessages from '@app/utils/defineMessages';
+import { reloadDiscover } from '@app/utils/reloadDiscover';
 import { ArrowDownOnSquareIcon } from '@heroicons/react/24/outline';
 import { ApiErrorCode } from '@server/constants/error';
 import { ServerType } from '@server/constants/server';
@@ -47,6 +49,7 @@ const messages = defineMessages(
     toastSettingsFailureEmail: 'This email is already taken!',
     applanguage: 'Display Language',
     languageDefault: 'Default ({language})',
+    discoverRegion: 'Discover Region',
     validationemailformat: 'Valid email required',
   }
 );
@@ -107,6 +110,7 @@ const UserGeneralSettings = () => {
           displayName: data?.username !== user?.email ? data?.username : '',
           email: data?.email?.includes('@') ? data.email : '',
           locale: data?.locale,
+          discoverRegion: data?.discoverRegion ?? '',
         }}
         validationSchema={UserGeneralSettingsSchema}
         enableReinitialize
@@ -117,7 +121,9 @@ const UserGeneralSettings = () => {
               // An empty email keeps the current one
               email: values.email,
               locale: values.locale,
+              discoverRegion: values.discoverRegion,
             });
+            reloadDiscover();
 
             if (currentUser?.id === user?.id && setLocale) {
               setLocale(
@@ -149,7 +155,14 @@ const UserGeneralSettings = () => {
           }
         }}
       >
-        {({ errors, touched, isSubmitting, isValid }) => {
+        {({
+          errors,
+          touched,
+          isSubmitting,
+          isValid,
+          values,
+          setFieldValue,
+        }) => {
           return (
             <Form className="section">
               <div className="form-row">
@@ -278,6 +291,22 @@ const UserGeneralSettings = () => {
                         </option>
                       ))}
                     </Field>
+                  </div>
+                </div>
+              </div>
+              <div className="form-row">
+                <label htmlFor="discoverRegion" className="text-label">
+                  {intl.formatMessage(messages.discoverRegion)}
+                </label>
+                <div className="form-input-area">
+                  <div className="form-input-field">
+                    <RegionSelector
+                      id="discoverRegion"
+                      name="discoverRegion"
+                      value={values.discoverRegion}
+                      isUserSetting
+                      onChange={setFieldValue}
+                    />
                   </div>
                 </div>
               </div>

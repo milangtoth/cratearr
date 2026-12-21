@@ -1,4 +1,6 @@
 import type { User } from '@app/hooks/useUser';
+import { discoverFixtures, state } from '@app/mocks/discover';
+import { mockError, type MockRequest } from '@app/mocks/request';
 import type {
   FallbackCandidate,
   FallbackHealth,
@@ -9,10 +11,11 @@ import type {
 } from '@app/types/fallback';
 import type { Album, AlbumSummary, Artist } from '@app/types/music';
 import type { MusicRequest, RequestPage } from '@app/types/request';
-import { DiscoverSliderType } from '@server/constants/discover';
 import { MediaServerType } from '@server/constants/server';
 import { UserType } from '@server/constants/user';
 import { Permission } from '@server/lib/permissions';
+
+export type { MockRequest };
 
 const now = '2026-01-01T00:00:00.000Z';
 
@@ -33,6 +36,7 @@ const admin = {
   createdAt: now,
   updatedAt: now,
   settings: { locale: 'en' },
+  warnings: [],
 };
 
 const publicSettings = {
@@ -65,6 +69,7 @@ const publicSettings = {
   versionCheck: false,
   plexClientIdentifier: '',
   fallbackEnabled: true,
+  lastfmEnabled: true,
 };
 
 const artist: Artist = {
@@ -351,6 +356,7 @@ const source = (
   durationS,
   channel: 'The Examples - Topic',
   score,
+  byPosition: false,
 });
 
 const candidates: FallbackCandidate[] = [
@@ -371,6 +377,7 @@ const candidates: FallbackCandidate[] = [
       'Track 3 is missing from this playlist.',
       'Track 4 looks like a live version.',
     ],
+    fromLink: false,
   },
   {
     title: 'First Example (Deluxe)',
@@ -382,6 +389,7 @@ const candidates: FallbackCandidate[] = [
       source(index + 1, track.title, (track.durationS ?? 0) + 1, 0.9)
     ),
     notes: ['The title says Deluxe.'],
+    fromLink: false,
   },
   {
     title: 'Single tracks',
@@ -393,6 +401,7 @@ const candidates: FallbackCandidate[] = [
       source(index + 1, track.title, track.durationS, 0.75)
     ),
     notes: [],
+    fromLink: false,
   },
 ];
 
@@ -414,6 +423,7 @@ const jobBase: FallbackJob = {
   tracksTotal: 5,
   tracksDone: 0,
   error: null,
+  candidateCount: 3,
   codec: null,
   bitrateKbps: null,
   createdAt: '2026-12-21T09:00:00.000Z',
@@ -429,6 +439,7 @@ const jobs: FallbackJob[] = [
     trigger: 'unmapped',
     album: { ...jobBase.album, title: 'Matching Example' },
     score: null,
+    candidateCount: 0,
   },
   {
     ...jobBase,
@@ -465,6 +476,7 @@ const jobs: FallbackJob[] = [
     id: 6,
     state: 'cancelled',
     album: { ...jobBase.album, title: 'Cancelled Example' },
+    candidateCount: 0,
   },
   {
     ...jobBase,
@@ -479,14 +491,89 @@ const jobs: FallbackJob[] = [
   },
 ];
 
+// What a link gave: its tracks in another order, two paired by their place only.
+const linkCandidate: FallbackCandidate = {
+  title: 'First Example',
+  artist: 'The Examples',
+  url: 'https://music.youtube.com/playlist?list=OLAK5uy_link',
+  byTrack: false,
+  score: 0.52,
+  tracks: wanted.map((track, index) => ({
+    ...source(index + 1, track.title, track.durationS, 0.95),
+    ...(index >= 3
+      ? {
+          title: `トラック ${index + 1}`,
+          score: 0.2,
+          byPosition: true,
+        }
+      : {}),
+  })),
+  notes: ['track 4 was paired by position: "トラック 4"'],
+  fromLink: true,
+};
+
+/** When a link was sent to a job, in the order of the requests. */
+const linked = new Map<string, number>();
+
+const detailOf = (job: FallbackJob): FallbackJobDetail => {
+  const polls = linked.get(String(job.id));
+  const keepsMatches = job.state === 'review' || job.state === 'failed';
+  const matches = keepsMatches ? candidates : [];
+  if (polls === undefined) {
+    return { ...job, wanted, candidates: matches, link: null };
+  }
+  // The link is read on the third look
+  linked.set(String(job.id), polls + 1);
+  if (polls < 2) {
+    return {
+      ...job,
+      state: 'matching',
+      wanted,
+      candidates: matches,
+      link: null,
+    };
+  }
+  return {
+    ...job,
+    state: 'review',
+    error: null,
+    wanted,
+    candidates: [linkCandidate, ...matches],
+    candidateCount: matches.length + 1,
+    link: 'https://music.youtube.com/playlist?list=OLAK5uy_link',
+  };
+};
+
 const jobDetails = Object.fromEntries(
-  jobs.map((job): [string, FallbackJobDetail] => [
+  jobs.map((job): [string, () => FallbackJobDetail] => [
     `/api/v1/fallback/${job.id}`,
-    { ...job, wanted, candidates: job.state === 'review' ? candidates : [] },
+    () => detailOf(job),
   ])
 );
 
+const sendLink = ({ params, body }: MockRequest) => {
+  const url = String((body as { url?: string } | undefined)?.url ?? '');
+  if (!/^https:\/\/(music\.)?youtube\.com\/(playlist|browse|watch)/.test(url))
+    return mockError(400);
+  linked.set(params.id, 0);
+  return detailOf(jobs.find((job) => String(job.id) === params.id) ?? jobBase);
+};
+
 let healthChecks = 0;
+
+const searchResults = {
+  source: 'deezer',
+  page: 1,
+  totalPages: 1,
+  totalResults: 7,
+  results: [
+    { ...artist, mediaType: 'artist' },
+    ...albumSummaries.map((summary) => ({
+      ...summary,
+      mediaType: 'album',
+    })),
+  ],
+};
 
 const quota = { used: 0, restricted: false };
 
@@ -499,19 +586,13 @@ export const fixtures: Record<string, unknown> = {
     restartRequired: false,
   },
   '/api/v1/status/appdata': { appData: true, appDataPath: '/data' },
-  '/api/v1/settings/public': publicSettings,
+  '/api/v1/settings/public': () => ({
+    ...publicSettings,
+    discoverRegion: state.mainRegion,
+  }),
   '/api/v1/auth/me': admin,
   '/api/v1/backdrops': [],
-  '/api/v1/settings/discover': [
-    DiscoverSliderType.RECENTLY_ADDED,
-    DiscoverSliderType.RECENT_REQUESTS,
-  ].map((type, order) => ({
-    id: order + 1,
-    type,
-    order,
-    enabled: true,
-    isBuiltIn: true,
-  })),
+  ...discoverFixtures,
   '/api/v1/request': requestPage,
   '/api/v1/settings/fallback': fallbackSettings,
   'post /api/v1/settings/fallback': fallbackSettings,
@@ -525,6 +606,7 @@ export const fixtures: Record<string, unknown> = {
   },
   '/api/v1/fallback/count': { review: 1, active: 3, failed: 1 },
   ...jobDetails,
+  'post /api/v1/fallback/:id/link': sendLink,
   'post /api/v1/request/4/fallback': {},
   '/api/v1/request/2/candidates/1': [{ ...artist, linked: true }],
   '/api/v1/service/lidarr': [],
@@ -545,19 +627,16 @@ export const fixtures: Record<string, unknown> = {
   '/api/v1/issue': emptyPage,
   '/api/v1/issue/count': { total: 0, open: 0, closed: 0 },
   '/api/v1/media': emptyPage,
-  '/api/v1/search': {
-    source: 'deezer',
-    page: 1,
-    totalPages: 1,
-    totalResults: 7,
-    results: [
-      { ...artist, mediaType: 'artist' },
-      ...albumSummaries.map((summary) => ({
-        ...summary,
-        mediaType: 'album',
-      })),
-    ],
-  },
+  '/api/v1/search': ({ url }: MockRequest) =>
+    url.searchParams.get('query') === 'zzzz'
+      ? {
+          source: 'deezer',
+          page: 1,
+          totalPages: 1,
+          totalResults: 0,
+          results: [],
+        }
+      : searchResults,
   '/api/v1/artist/deezer:1': artist,
   '/api/v1/artist/deezer:1/albums': albumSummaries,
   '/api/v1/artist/deezer:1/related': [
@@ -578,12 +657,18 @@ export const fixtures: Record<string, unknown> = {
   '/api/v1/user/1/quota': { movie: quota, tv: quota },
   '/api/v1/user/1/requests': requestPage,
   '/api/v1/user/1/watch_data': { recentlyWatched: [], playCount: 0 },
-  '/api/v1/settings/main': {
+  '/api/v1/settings/main': () => ({
     ...publicSettings,
+    discoverRegion: state.mainRegion,
     apiKey: 'mock-api-key',
     defaultPermissions: Permission.REQUEST,
     defaultQuotas: { movie: {}, tv: {} },
     locked: [],
+  }),
+  'post /api/v1/settings/main': ({ body }: MockRequest) => {
+    state.mainRegion =
+      (body as { discoverRegion?: string }).discoverRegion ?? '';
+    return {};
   },
   '/api/v1/settings/about': {
     version: '0.5.0',
@@ -601,7 +686,7 @@ export const fixtures: Record<string, unknown> = {
     locked: ['jellyfinUrl'],
   },
   'post /api/v1/settings/login/test': { jellyfin: 'Home (10.11.0)' },
-  '/api/v1/settings/metadata': { lastfmApiKeySet: false, locked: [] },
+  '/api/v1/settings/metadata': { lastfmApiKeySet: true, locked: [] },
   '/api/v1/settings/lidarr': [
     {
       id: 1,
@@ -633,11 +718,16 @@ export const fixtures: Record<string, unknown> = {
     rootFolders: [{ id: 1, path: '/music' }],
     tags: [{ id: 1, label: 'requests' }],
   },
-  '/api/v1/user/1/settings/main': {
+  '/api/v1/user/1/settings/main': () => ({
     username: 'admin',
     email: 'admin@example.com',
     locale: '',
-    discoverRegion: '',
+    discoverRegion: state.userRegion,
+  }),
+  'post /api/v1/user/1/settings/main': ({ body }: MockRequest) => {
+    state.userRegion =
+      (body as { discoverRegion?: string }).discoverRegion ?? '';
+    return {};
   },
   '/api/v1/user/1/settings/password': { hasPassword: true },
   '/api/v1/user/1/settings/permissions': { permissions: Permission.ADMIN },
@@ -672,6 +762,5 @@ export const fixtures: Record<string, unknown> = {
     path: '/api/v1/webhook/lidarr?token=mock-token-0123456789abcdef',
     lastReceivedAt: new Date(Date.now() - 120000).toISOString(),
   },
-  '/api/v1/regions': [],
   '/api/v1/languages': [],
 };

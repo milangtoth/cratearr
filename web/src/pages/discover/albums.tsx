@@ -1,10 +1,6 @@
-import Placeholder from '@app/components/Placeholder';
+import DiscoverAlbums from '@app/components/Discover/DiscoverAlbums';
 import type { NextPage } from 'next';
 
-const DiscoverAlbumsPage: NextPage = () => (
-  <Placeholder title="Albums" milestone="M6">
-    Charts, new releases and genres.
-  </Placeholder>
-);
+const DiscoverAlbumsPage: NextPage = () => <DiscoverAlbums />;
 
 export default DiscoverAlbumsPage;

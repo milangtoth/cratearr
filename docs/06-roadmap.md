@@ -197,16 +197,47 @@ being cancelled, a track list for an album that Lidarr knows only by MBID (Deeze
 source of the track list), a fallback EP end to end with real downloads (the YouTube budget
 allowed one single and one EP that failed for the reason above), more than one Lidarr server.
 
-## M6: Discover
+## M6: Discover ✅
 
-- Slider framework port; Deezer charts (per region), new releases
-  (editorial), genres, Last.fm top artists/tags, related artists, recently
-  added, recent requests, custom sliders, filters.
+- Discover home page with sliders: recently added, recent requests, popular albums and
+  artists, new releases, similar artists ("Because you requested X"), genres, and Last.fm
+  top artists and tags when a key is set. Admins reorder, switch off, create (genre,
+  Last.fm tag, search), edit, delete and reset them.
+- A page behind every slider, genre and tag pages, and the Albums and Artists menu entries.
+- Chart country: the main setting, and per user (Default, Worldwide or a country).
+- Job `discover-refresh` (at startup, every 6 h) keeps the lists cached.
+- Migration 0007: `discover_slider`, `media.available_at`, `sync_cursor.library_dated`.
+- Also: "Use a link" for the fallback. A manager pastes a YouTube link for a failed,
+  cancelled or unsure job and reviews it before anything downloads; rejected matches of a
+  failed job can be chosen as well. Migration 0008.
+
+**Changed from the plan** after probing the providers (2026-12-21):
+- Deezer's `/chart/0/albums` ignores the country and holds odd old albums. Popular lists
+  come from the "Top <country>" playlists of Deezer's own chart account instead.
+- Deezer's `/editorial/{id}/releases` is empty. New releases are the albums of the last 60
+  days in Apple's top albums for the country, so albums that already sell, not every release.
+  They get Deezer's id in the background; the rest keep Apple's.
+- Deezer's lists of artists per genre ignore the genre. A genre's artists are those of its
+  popular albums.
+
+**Not in M6**: filters by release type and year (the chart lists have neither), label pages
+(Discogs), watchlists.
 
 **Acceptance**:
 - Discover renders 6+ default sliders in < 1 s uncached.
 - The admin can reorder, disable and create sliders.
 - Region change updates charts.
+
+Checked with tests, and once by hand against the real Deezer and Apple with an empty
+database: of 7 lists asked for at once, 6 answered within 0.6 s and new releases took 1.4 s
+(Apple). The charts of NL, DE and JP differ.
+
+Also by hand, with the embedded UI: the page, dragging a slider, saving a new order. "Use a
+link" with real YouTube links: a perfect album match still waited for review, a dead link kept
+the earlier match, one video for an album and another site were refused.
+
+Not checked: Last.fm with a real key, "Recently added" with a real library, a download from
+a pasted link.
 
 ## M7: Media servers
 

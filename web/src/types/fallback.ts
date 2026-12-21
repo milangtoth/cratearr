@@ -71,6 +71,8 @@ export interface FallbackJob {
   tracksTotal: number;
   tracksDone: number;
   error: string | null;
+  /** How many matches the job holds, so the list can offer to show them. */
+  candidateCount: number;
   codec: string | null;
   bitrateKbps: number | null;
   createdAt: string;
@@ -91,6 +93,8 @@ export interface SourceTrack {
   durationS: number | null;
   channel: string | null;
   score: number;
+  /** Paired with the wanted track by its place only. Check it. */
+  byPosition: boolean;
 }
 
 export interface FallbackCandidate {
@@ -103,11 +107,15 @@ export interface FallbackCandidate {
   /** Same order as `wanted`; null where nothing was found. */
   tracks: (SourceTrack | null)[];
   notes: string[];
+  /** Made from a link a person gave. */
+  fromLink: boolean;
 }
 
 export interface FallbackJobDetail extends FallbackJob {
   wanted: WantedTrack[];
   candidates: FallbackCandidate[];
+  /** The address a person gave, while its match is the first one. */
+  link: string | null;
 }
 
 export interface FallbackPage {

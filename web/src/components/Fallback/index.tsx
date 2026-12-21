@@ -3,6 +3,7 @@ import CachedImage from '@app/components/Common/CachedImage';
 import Header from '@app/components/Common/Header';
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import PageTitle from '@app/components/Common/PageTitle';
+import LinkModal from '@app/components/Fallback/LinkModal';
 import ReviewModal from '@app/components/Fallback/ReviewModal';
 import StateBadge, { ACTIVE_STATES } from '@app/components/Fallback/StateBadge';
 import useFallbackActions from '@app/components/Fallback/useFallbackActions';
@@ -24,6 +25,7 @@ import {
   ChevronRightIcon,
   EyeIcon,
   FunnelIcon,
+  LinkIcon,
   MusicalNoteIcon,
   XMarkIcon,
 } from '@heroicons/react/24/solid';
@@ -43,6 +45,10 @@ const messages = defineMessages('components.Fallback', {
   done: 'Done',
   failed: 'Failed',
   review_action: 'Review',
+  link: 'Use a Link',
+  linkLabel: 'Use a link for {album}',
+  matches: 'Show Matches',
+  matchesLabel: 'Show the matches of {album}',
   reviewLabel: 'Review {album}',
   cancel: 'Cancel',
   cancelLabel: 'Cancel {album}',
@@ -73,10 +79,12 @@ const triggerMessages: Record<FallbackTrigger, typeof messages.manual> = {
 const JobItem = ({
   job,
   onReview,
+  onLink,
   reload,
 }: {
   job: FallbackJob;
   onReview: () => void;
+  onLink: () => void;
   reload: () => void;
 }) => {
   const intl = useIntl();
@@ -84,6 +92,7 @@ const JobItem = ({
   const percent = Math.round(Math.min(1, Math.max(0, job.progress)) * 100);
   const canCancel = job.state === 'review' || ACTIVE_STATES.includes(job.state);
   const canRetry = job.state === 'failed' || job.state === 'cancelled';
+  const canLink = canRetry || job.state === 'review';
   const album = job.album.title;
 
   return (
@@ -182,7 +191,7 @@ const JobItem = ({
           />
         </span>
       </div>
-      <div className="flex gap-2 sm:w-32 sm:flex-col">
+      <div className="flex flex-wrap gap-2 sm:w-36 sm:flex-col">
         {job.state === 'review' && (
           <Button
             buttonType="primary"
@@ -192,6 +201,28 @@ const JobItem = ({
           >
             <EyeIcon />
             <span>{intl.formatMessage(messages.review_action)}</span>
+          </Button>
+        )}
+        {canRetry && job.candidateCount > 0 && (
+          <Button
+            buttonType="default"
+            className="w-full"
+            aria-label={intl.formatMessage(messages.matchesLabel, { album })}
+            onClick={onReview}
+          >
+            <EyeIcon />
+            <span>{intl.formatMessage(messages.matches)}</span>
+          </Button>
+        )}
+        {canLink && (
+          <Button
+            buttonType="default"
+            className="w-full"
+            aria-label={intl.formatMessage(messages.linkLabel, { album })}
+            onClick={onLink}
+          >
+            <LinkIcon />
+            <span>{intl.formatMessage(messages.link)}</span>
           </Button>
         )}
         {canRetry && (
@@ -233,7 +264,10 @@ const Fallback = () => {
   const { currentSettings } = useSettings();
   const [filter, setFilter] = useState<FallbackFilter>('all');
   const [page, setPage] = useState(1);
-  const [reviewing, setReviewing] = useState<FallbackJob | null>(null);
+  const [open, setOpen] = useState<{
+    job: FallbackJob;
+    mode: 'review' | 'link';
+  } | null>(null);
   const enabled = currentSettings.fallbackEnabled;
 
   const { data, error, mutate } = useSWR<FallbackPage>(
@@ -282,11 +316,21 @@ const Fallback = () => {
   return (
     <>
       <PageTitle title={title} />
-      {reviewing && (
+      {open?.mode === 'review' && (
         <ReviewModal
-          jobId={reviewing.id}
-          onClose={() => setReviewing(null)}
+          jobId={open.job.id}
+          onClose={() => setOpen(null)}
           onChange={() => mutate()}
+          onUseLink={() => setOpen({ job: open.job, mode: 'link' })}
+        />
+      )}
+      {open?.mode === 'link' && (
+        <LinkModal
+          jobId={open.job.id}
+          album={open.job.album.title}
+          onClose={() => setOpen(null)}
+          onChange={() => mutate()}
+          onReady={() => setOpen({ job: open.job, mode: 'review' })}
         />
       )}
       <div className="mb-4 flex flex-col justify-between lg:flex-row lg:items-end">
@@ -333,7 +377,8 @@ const Fallback = () => {
             <JobItem
               job={job}
               reload={() => mutate()}
-              onReview={() => setReviewing(job)}
+              onReview={() => setOpen({ job, mode: 'review' })}
+              onLink={() => setOpen({ job, mode: 'link' })}
             />
           </div>
         ))}

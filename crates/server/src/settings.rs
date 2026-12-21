@@ -343,6 +343,7 @@ impl Settings {
 
     /// Applies the known fields of `changes`; others are ignored.
     pub async fn update_main(&self, changes: Map<String, Value>) -> ApiResult<()> {
+        let region_changed = changes.contains_key("discoverRegion");
         let mut stored = self.stored.write().await;
         let mut fields = json!(stored.main);
         for (key, value) in changes {
@@ -359,13 +360,18 @@ impl Settings {
             }
             *field = value;
         }
-        let main: MainSettings = serde_json::from_value(fields)
+        let mut main: MainSettings = serde_json::from_value(fields)
             .map_err(|error| ApiError::bad_request(format!("Invalid settings: {error}")))?;
         if !main.application_url.is_empty() {
             check_url(&main.application_url)?;
             if main.application_url.ends_with('/') {
                 return Err(ApiError::bad_request("The URL must not end in a slash."));
             }
+        }
+        // Empty is worldwide
+        if region_changed {
+            main.discover_region = cratearr_metadata::regions::chosen(&main.discover_region)
+                .ok_or_else(|| ApiError::bad_request("Choose a country from the list."))?;
         }
         write(&self.db, "main", &main).await?;
         stored.main = main;
