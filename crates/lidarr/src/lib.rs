@@ -344,6 +344,9 @@ impl Lidarr {
         let body = json!({
             "foreignAlbumId": mbid,
             "monitored": true,
+            // Lidarr's own default. Left out it means no, and then downloads of
+            // any other edition are not imported.
+            "anyReleaseOk": true,
             "addOptions": {"addType": "manual", "searchForNewAlbum": false},
             "artist": artist,
         });

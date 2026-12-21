@@ -167,6 +167,7 @@ fn lidarr(library: &mut Library, request: &Received) -> (u16, Value) {
             assert_eq!(library.loading, 0, "Lidarr would undo this");
             let mbid = body["foreignAlbumId"].as_str().unwrap().to_owned();
             assert_eq!(body["addOptions"]["addType"], "manual");
+            assert_eq!(body["anyReleaseOk"], true);
             let album = Album {
                 id: 72,
                 mbid,

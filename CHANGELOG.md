@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 (2026-12-21)
+
+- Albums that Cratearr adds to Lidarr itself now accept any edition, so their
+  downloads are imported.
+
 ## 0.3.0 (2026-12-21)
 
 - Request an artist (all or only future albums) or chosen albums, for yourself or
