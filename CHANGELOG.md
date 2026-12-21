@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 (2026-12-21)
 
 - Request an artist (all or only future albums) or chosen albums, for yourself or
   somebody else, with quality profile, metadata profile, root folder and tags.
