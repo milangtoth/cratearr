@@ -1,0 +1,53 @@
+[package]
+name = "cratearr-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+description = "Cratearr: a Seerr-style request manager for Lidarr"
+
+[[bin]]
+name = "cratearr"
+path = "src/main.rs"
+
+[features]
+default = ["embed-web"]
+# Embed web/dist into the binary. Disable for backend-only dev builds
+# (`cargo run --no-default-features`), where Vite serves the UI.
+embed-web = ["dep:rust-embed", "dep:mime_guess"]
+
+[dependencies]
+cratearr-core = { workspace = true }
+cratearr-lidarr = { workspace = true }
+axum = { workspace = true }
+tokio = { workspace = true }
+tower-http = { workspace = true }
+sqlx = { workspace = true }
+serde = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+rust-embed = { workspace = true, optional = true }
+mime_guess = { workspace = true, optional = true }
+utoipa = { workspace = true }
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+thiserror = { workspace = true }
+getrandom = { workspace = true }
+argon2 = "0.6"
+hmac = "0.12"
+sha2 = "0.10"
+hex = "0.4"
+# OIDC: ID-token validation, nonce and key rotation are easy to get wrong by hand.
+# Its bundled HTTP client is off; it runs on ours.
+openidconnect = { version = "4", default-features = false }
+
+[dev-dependencies]
+wiremock = { workspace = true }
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
+
+[lints]
+workspace = true

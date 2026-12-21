@@ -1,0 +1,13 @@
+*
+!Cargo.toml
+!Cargo.lock
+!crates
+!web
+!LICENSE
+!NOTICE
+!THIRD_PARTY_LICENSES.md
+web/node_modules
+web/dist
+web/.eslintcache
+**/.DS_Store
+**/.env*

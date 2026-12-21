@@ -1,0 +1,179 @@
+# 06: Roadmap
+
+Each milestone ends with green CI (fmt, clippy `-D warnings`, tests, web
+lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
+
+## M0: Scaffold ✅ (this scaffold)
+
+- Cargo workspace (`server`, `core`, `metadata`, `resolver`, `lidarr`,
+  `fallback`) builds. `cratearr` binary serves `GET /api/v1/status` →
+  `{version, commitTag, updateAvailable:false, commitsBehind:0}` (Seerr shape),
+  plus `GET /api/v1/settings/public` (uninitialized defaults), `/healthz` and `/version`.
+- SQLite opened in WAL mode under `$CRATEARR_DATA_DIR`; embedded SQLx
+  migrations run at startup (first migration empty).
+- Seerr frontend copied into `web/`, switched to Vite with `next/*` shims,
+  rebranded to Cratearr, movie/TV pages stubbed. `pnpm typecheck`, `pnpm lint`
+  and `pnpm build` pass. It runs against an in-browser mock (`VITE_MOCK=1`).
+- `web/dist` embedded in the binary; SPA fallback works.
+- Dockerfile (multi-stage; runtime has yt-dlp, deno, ffmpeg), compose
+  example with Lidarr, GitHub Actions (CI and tag-triggered release), Makefile, licenses/NOTICE, README,
+  CONTRIBUTING, CLAUDE.md.
+
+**Acceptance**:
+- `make build && ./target/release/cratearr` (with `CRATEARR_DATA_DIR=./data`) serves the UI at :5055.
+- `curl :5055/api/v1/status` returns 200.
+- `docker build .` succeeds, and the image runs as `568:568` with a read-only root.
+
+## M1: Setup, login, permissions, Lidarr connection ✅
+
+- Migrations: `user`, `session`, `settings`.
+- `POST /settings/initialize`, setup wizard (break-glass admin → Lidarr → login methods → finish),
+  route guard (uninitialized → `/setup`, anonymous → `/login`).
+- Login with Jellyfin and OIDC (Authentik), next to the one local admin.
+- Environment variables override settings and lock their field in the UI.
+- `/auth/local`, `/auth/logout`, `/auth/me`. Admins set passwords directly, and
+  `cratearr reset-owner-password` helps a locked-out owner. Reset links moved to M8.
+- Permission bitmask port with the Seerr unit tests (`permissions` truth
+  table). User CRUD + permission editor.
+- `/settings/lidarr` CRUD, `/settings/lidarr/test` (system/status,
+  profiles, metadata profiles, root folders, tags). It always asks Lidarr; the
+  cached fallback moved to M3.
+
+**Acceptance**:
+- Fresh container → wizard → admin can log in.
+- A Jellyfin user and an Authentik user can log in; the local admin still can with both stopped.
+- A field set by an environment variable is locked in the UI, and no API response
+  contains the Lidarr API key.
+- Lidarr test shows the version and profiles.
+- A non-admin gets 403 on `/settings/*`.
+- Session survives restart.
+- Argon2 hashes verified.
+
+## M2: Metadata providers, cache, search, artist and album pages
+
+- `MetadataProvider` trait; Lidarr search first, then Deezer, then iTunes; Last.fm (optional key)
+  for bios and tags.
+- `provider_cache` with SWR, plus the circuit breaker; image proxy.
+- `/search`, `/artist/{id}`, `/artist/{id}/albums`, `/album/{id}`, where `id` is
+  `mbid:<uuid>` or `deezer:<id>`.
+- Artist and album pages and title cards adapted from Seerr.
+
+**Acceptance**:
+- Search "radiohead" returns in < 50 ms cached. Uncached it is as fast as Lidarr
+  answers, and never waits more than 3 s before trying Deezer.
+- With Lidarr stopped, search returns Deezer results. With the network cut,
+  previously viewed pages still render from cache.
+- No browse path calls MusicBrainz directly (asserted by a test HTTP recorder).
+
+## M3: Requests, approval, MBID resolver, sending to Lidarr
+
+- Cached Lidarr profiles, root folders and tags, for when Lidarr is down.
+- Migrations: `media`, `media_request`, `request_album`, `mbid_mapping`,
+  `fulfillment_attempt`, `job`.
+- Request creation port, with every edge case from 01 §3: locks, duplicates,
+  album dedupe, permission/auto-approve, request-as, advanced options,
+  server fallback, `tagRequests`.
+- ntfy push for a new pending request.
+- Items with an MBID skip the resolver. For the rest: resolver chain (cache → Wikidata → Last.fm → [MusicBrainz] → Lidarr lookup)
+  with scoring; needs-mapping UI with candidates and paste-MBID.
+- `LidarrFulfiller` with a persisted `send_to_lidarr` job; error
+  classification (metadata-unavailable = retryable).
+- Request list/modal adapted (artist monitor modes, album checkboxes,
+  advanced options incl. metadata profile).
+
+**Acceptance**:
+- Requesting an artist with "future" creates it in Lidarr with all
+  existing albums unmonitored.
+- A pending request reaches ntfy, and approving it adds the music to Lidarr.
+- Requesting 2 selected albums monitors exactly those (including an EP outside
+  the metadata profile, via manual album add).
+- A request for an artist without a Wikidata link reaches `needs_mapping` and
+  is sent after the admin pastes an MBID.
+- With Lidarr stopped, requests go to `retrying` and are sent automatically
+  when it comes back.
+- Kill -9 during a send → the job resumes after restart.
+
+## M4: Availability sync
+
+- Lidarr webhook receiver (`/api/v1/webhook/lidarr?token=`), plus
+  `lidarr-scan`, `lidarr-recent-sync`, `download-sync`, `availability-sync`.
+- Partial availability by track files; `MediaSubscriber`-equivalent
+  notification hooks (log-only until M8).
+- Jobs & Cache settings page.
+
+**Acceptance**:
+- An import webhook flips an album to AVAILABLE and the request to COMPLETED
+  within 1 s.
+- Without a webhook, polling catches it within 5 min.
+- Deleting an album in Lidarr marks it DELETED and allows re-request.
+- Queue progress shows on cards.
+
+## M5: yt-dlp fallback
+
+- Settings → Fallback; `REQUEST_FALLBACK` permission; health check
+  (yt-dlp, deno, ffmpeg) with auto-disable.
+- YT Music album matcher (`#albums` search → `MPREb_` → `OLAK5uy_`),
+  track-by-track fallback, scoring, review queue UI.
+- Download queue (`download_job`/`download_track`), progress parsing,
+  cancel, retries, 429 cool-down; lofty tagging + cover; Lidarr-style naming.
+- Hand-off: staging + `DownloadedAlbumsScan` (path mapping) → `manualimport`
+  fallback; standalone library mode; "Import into Lidarr" later.
+- Escalation engine with triggers (a)–(d); "Fallback (lossy)" badge.
+
+**Acceptance**:
+- With the feature off, there are no yt-dlp invocations and no fallback UI.
+- Manual fallback of a known album yields correctly tagged files that Lidarr
+  imports, and the album shows the lossy badge.
+- A later Lidarr upgrade clears the badge.
+- A low-confidence match lands in review instead of downloading.
+- Removing deno from the image disables the feature with a clear health error.
+
+## M6: Discover
+
+- Slider framework port; Deezer charts (per region), new releases
+  (editorial), genres, Last.fm top artists/tags, related artists, recently
+  added, recent requests, custom sliders, filters.
+
+**Acceptance**:
+- Discover renders 6+ default sliders in < 1 s uncached.
+- The admin can reorder, disable and create sliders.
+- Region change updates charts.
+
+## M7: Media servers
+
+- Plex (PIN login, music libraries), Jellyfin library scan and QuickConnect, Emby,
+  Navidrome/Subsonic (login, library scan); user import; library scans as
+  availability sources; "Open in …" links.
+
+**Acceptance**:
+- Each server type can be configured in setup.
+- Users of that server can log in.
+- An album added outside Lidarr shows as AVAILABLE after a recently-added scan.
+
+## M8: Notifications, quotas, issues, public API docs
+
+- Password reset links by email.
+- The remaining notification agents + templates; per-user notification settings; quotas (artist/
+  album) with `QuotaDisplay`; issues + comments; blocklist; override rules;
+  network settings; logs page.
+- OpenAPI completeness pass; `/api-docs`; API key auth; generated TS client
+  replaces `web/src/server-types`.
+
+**Acceptance**:
+- Each agent's "test" works against a mock server.
+- Quota exceeded → 403 `QuotaRestrictedError` with the Seerr message shape.
+- The OpenAPI spec validates (spectral), and the TS client compiles.
+
+## M9: Polish, i18n, mobile, performance
+
+- i18n extraction; prune movie/TV strings; mobile layout pass; PWA assets;
+  accessibility pass.
+- Performance budget in CI: cold start < 300 ms, p95 < 50 ms cached API calls,
+  idle RSS < 50 MB (measured in the container after 10 min idle with 1k
+  media rows). The image was 934 MB in M0 (arm64), mostly
+  Debian's ffmpeg with its libraries, plus Python and Deno. Target: < 350 MB, by using a smaller
+  static ffmpeg, and a `-slim` tag without the fallback runtime.
+
+**Acceptance**:
+- The budget is met in the CI perf job.
+- Lighthouse mobile ≥ 90 performance / ≥ 95 accessibility on Discover.

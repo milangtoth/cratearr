@@ -1,0 +1,13 @@
+[package]
+name = "cratearr-fallback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# cratearr-core, reqwest etc. are added when this crate is implemented.
+
+[lints]
+workspace = true

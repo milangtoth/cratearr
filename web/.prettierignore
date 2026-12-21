@@ -1,0 +1,6 @@
+dist
+node_modules
+public
+pnpm-lock.yaml
+src/server-types
+src/i18n/locale

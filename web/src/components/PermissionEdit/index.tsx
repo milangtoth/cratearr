@@ -1,0 +1,319 @@
+// Copied and adapted from Seerr (https://github.com/seerr-team/seerr) src/components/PermissionEdit/index.tsx
+// Copyright (c) 2020 sct and Seerr contributors. MIT License. See THIRD_PARTY_LICENSES.md.
+
+import type { PermissionItem } from '@app/components/PermissionOption';
+import PermissionOption from '@app/components/PermissionOption';
+import type { User } from '@app/hooks/useUser';
+import { Permission } from '@app/hooks/useUser';
+import defineMessages from '@app/utils/defineMessages';
+import { useIntl } from 'react-intl';
+
+export const messages = defineMessages('components.PermissionEdit', {
+  admin: 'Admin',
+  adminDescription:
+    'Full administrator access. Bypasses all other permission checks.',
+  users: 'Manage Users',
+  usersDescription:
+    'Grant permission to manage users. Users with this permission cannot modify users with or grant the Admin privilege.',
+  managerequests: 'Manage Requests',
+  managerequestsDescription:
+    'Grant permission to manage media requests. All requests made by a user with this permission will be automatically approved.',
+  request: 'Request',
+  requestMusicDescription: 'Grant permission to request music.',
+  requestAlbums: 'Request Albums',
+  requestAlbumsDescription: 'Grant permission to request single albums.',
+  requestArtists: 'Request Artists',
+  requestArtistsDescription: 'Grant permission to request whole artists.',
+  requestFallback: 'Use Fallback Downloads',
+  requestFallbackDescription:
+    'Grant permission to download from YouTube what Lidarr cannot find.',
+  autoapprove: 'Auto-Approve',
+  autoapproveMusicDescription: 'Grant automatic approval for all requests.',
+  autoapproveAlbums: 'Auto-Approve Albums',
+  autoapproveAlbumsDescription: 'Grant automatic approval for album requests.',
+  autoapproveArtists: 'Auto-Approve Artists',
+  autoapproveArtistsDescription:
+    'Grant automatic approval for artist requests.',
+  requestSecondary: 'Request on Secondary Server',
+  requestSecondaryDescription:
+    'Grant permission to request music for the secondary Lidarr server.',
+  requestSecondaryAlbums: 'Request Albums on Secondary Server',
+  requestSecondaryAlbumsDescription:
+    'Grant permission to request albums for the secondary Lidarr server.',
+  requestSecondaryArtists: 'Request Artists on Secondary Server',
+  requestSecondaryArtistsDescription:
+    'Grant permission to request artists for the secondary Lidarr server.',
+  autoapproveSecondary: 'Auto-Approve Secondary Server',
+  autoapproveSecondaryDescription:
+    'Grant automatic approval for all requests for the secondary Lidarr server.',
+  autoapproveSecondaryAlbums: 'Auto-Approve Albums on Secondary Server',
+  autoapproveSecondaryAlbumsDescription:
+    'Grant automatic approval for album requests for the secondary Lidarr server.',
+  autoapproveSecondaryArtists: 'Auto-Approve Artists on Secondary Server',
+  autoapproveSecondaryArtistsDescription:
+    'Grant automatic approval for artist requests for the secondary Lidarr server.',
+  advancedrequest: 'Advanced Requests',
+  advancedrequestDescription:
+    'Grant permission to modify advanced media request options.',
+  viewrequests: 'View Requests',
+  viewrequestsDescription:
+    'Grant permission to view media requests submitted by other users.',
+  manageissues: 'Manage Issues',
+  manageissuesDescription: 'Grant permission to manage media issues.',
+  createissues: 'Report Issues',
+  createissuesDescription: 'Grant permission to report media issues.',
+  viewissues: 'View Issues',
+  viewissuesDescription:
+    'Grant permission to view media issues reported by other users.',
+  viewrecent: 'View Recently Added',
+  viewrecentDescription:
+    'Grant permission to view the list of recently added media.',
+  manageblocklist: 'Manage Blocklist',
+  manageblocklistDescription: 'Grant permission to manage blocklisted media.',
+  viewblocklistedItems: 'View blocklisted media.',
+  viewblocklistedItemsDescription:
+    'Grant permission to view blocklisted media.',
+});
+
+interface PermissionEditProps {
+  actingUser?: User;
+  currentUser?: User;
+  currentPermission: number;
+  onUpdate: (newPermissions: number) => void;
+  /** Leaves out Admin, which new users never get by default. */
+  forNewUsers?: boolean;
+}
+
+export const PermissionEdit = ({
+  actingUser,
+  currentUser,
+  currentPermission,
+  onUpdate,
+  forNewUsers = false,
+}: PermissionEditProps) => {
+  const intl = useIntl();
+
+  const permissionList: PermissionItem[] = [
+    {
+      id: 'admin',
+      name: intl.formatMessage(messages.admin),
+      description: intl.formatMessage(messages.adminDescription),
+      permission: Permission.ADMIN,
+    },
+    {
+      id: 'users',
+      name: intl.formatMessage(messages.users),
+      description: intl.formatMessage(messages.usersDescription),
+      permission: Permission.MANAGE_USERS,
+    },
+    {
+      id: 'managerequest',
+      name: intl.formatMessage(messages.managerequests),
+      description: intl.formatMessage(messages.managerequestsDescription),
+      permission: Permission.MANAGE_REQUESTS,
+      children: [
+        {
+          id: 'advancedrequest',
+          name: intl.formatMessage(messages.advancedrequest),
+          description: intl.formatMessage(messages.advancedrequestDescription),
+          permission: Permission.REQUEST_ADVANCED,
+        },
+        {
+          id: 'viewrequests',
+          name: intl.formatMessage(messages.viewrequests),
+          description: intl.formatMessage(messages.viewrequestsDescription),
+          permission: Permission.REQUEST_VIEW,
+        },
+        {
+          id: 'viewrecent',
+          name: intl.formatMessage(messages.viewrecent),
+          description: intl.formatMessage(messages.viewrecentDescription),
+          permission: Permission.RECENT_VIEW,
+        },
+      ],
+    },
+    {
+      id: 'request',
+      name: intl.formatMessage(messages.request),
+      description: intl.formatMessage(messages.requestMusicDescription),
+      permission: Permission.REQUEST,
+      children: [
+        {
+          id: 'request-movies',
+          name: intl.formatMessage(messages.requestAlbums),
+          description: intl.formatMessage(messages.requestAlbumsDescription),
+          permission: Permission.REQUEST_MOVIE,
+        },
+        {
+          id: 'request-tv',
+          name: intl.formatMessage(messages.requestArtists),
+          description: intl.formatMessage(messages.requestArtistsDescription),
+          permission: Permission.REQUEST_TV,
+        },
+        {
+          id: 'request-fallback',
+          name: intl.formatMessage(messages.requestFallback),
+          description: intl.formatMessage(messages.requestFallbackDescription),
+          permission: Permission.REQUEST_FALLBACK,
+        },
+      ],
+    },
+    {
+      id: 'autoapprove',
+      name: intl.formatMessage(messages.autoapprove),
+      description: intl.formatMessage(messages.autoapproveMusicDescription),
+      permission: Permission.AUTO_APPROVE,
+      requires: [{ permissions: [Permission.REQUEST] }],
+      children: [
+        {
+          id: 'autoapprovemovies',
+          name: intl.formatMessage(messages.autoapproveAlbums),
+          description: intl.formatMessage(
+            messages.autoapproveAlbumsDescription
+          ),
+          permission: Permission.AUTO_APPROVE_MOVIE,
+          requires: [
+            {
+              permissions: [Permission.REQUEST, Permission.REQUEST_MOVIE],
+              type: 'or',
+            },
+          ],
+        },
+        {
+          id: 'autoapprovetv',
+          name: intl.formatMessage(messages.autoapproveArtists),
+          description: intl.formatMessage(
+            messages.autoapproveArtistsDescription
+          ),
+          permission: Permission.AUTO_APPROVE_TV,
+          requires: [
+            {
+              permissions: [Permission.REQUEST, Permission.REQUEST_TV],
+              type: 'or',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'request4k',
+      name: intl.formatMessage(messages.requestSecondary),
+      description: intl.formatMessage(messages.requestSecondaryDescription),
+      permission: Permission.REQUEST_4K,
+      children: [
+        {
+          id: 'request4k-movies',
+          name: intl.formatMessage(messages.requestSecondaryAlbums),
+          description: intl.formatMessage(
+            messages.requestSecondaryAlbumsDescription
+          ),
+          permission: Permission.REQUEST_4K_MOVIE,
+        },
+        {
+          id: 'request4k-tv',
+          name: intl.formatMessage(messages.requestSecondaryArtists),
+          description: intl.formatMessage(
+            messages.requestSecondaryArtistsDescription
+          ),
+          permission: Permission.REQUEST_4K_TV,
+        },
+      ],
+    },
+    {
+      id: 'autoapprove4k',
+      name: intl.formatMessage(messages.autoapproveSecondary),
+      description: intl.formatMessage(messages.autoapproveSecondaryDescription),
+      permission: Permission.AUTO_APPROVE_4K,
+      requires: [
+        {
+          permissions: [Permission.REQUEST_4K],
+        },
+      ],
+      children: [
+        {
+          id: 'autoapprove4k-movies',
+          name: intl.formatMessage(messages.autoapproveSecondaryAlbums),
+          description: intl.formatMessage(
+            messages.autoapproveSecondaryAlbumsDescription
+          ),
+          permission: Permission.AUTO_APPROVE_4K_MOVIE,
+          requires: [
+            {
+              permissions: [Permission.REQUEST_4K, Permission.REQUEST_4K_MOVIE],
+              type: 'or',
+            },
+          ],
+        },
+        {
+          id: 'autoapprove4k-tv',
+          name: intl.formatMessage(messages.autoapproveSecondaryArtists),
+          description: intl.formatMessage(
+            messages.autoapproveSecondaryArtistsDescription
+          ),
+          permission: Permission.AUTO_APPROVE_4K_TV,
+          requires: [
+            {
+              permissions: [Permission.REQUEST_4K, Permission.REQUEST_4K_TV],
+              type: 'or',
+            },
+          ],
+        },
+      ],
+    },
+    {
+      id: 'manageissues',
+      name: intl.formatMessage(messages.manageissues),
+      description: intl.formatMessage(messages.manageissuesDescription),
+      permission: Permission.MANAGE_ISSUES,
+      children: [
+        {
+          id: 'createissues',
+          name: intl.formatMessage(messages.createissues),
+          description: intl.formatMessage(messages.createissuesDescription),
+          permission: Permission.CREATE_ISSUES,
+        },
+        {
+          id: 'viewissues',
+          name: intl.formatMessage(messages.viewissues),
+          description: intl.formatMessage(messages.viewissuesDescription),
+          permission: Permission.VIEW_ISSUES,
+        },
+      ],
+    },
+    {
+      id: 'manageblocklist',
+      name: intl.formatMessage(messages.manageblocklist),
+      description: intl.formatMessage(messages.manageblocklistDescription),
+      permission: Permission.MANAGE_BLOCKLIST,
+      children: [
+        {
+          id: 'viewblocklisteditems',
+          name: intl.formatMessage(messages.viewblocklistedItems),
+          description: intl.formatMessage(
+            messages.viewblocklistedItemsDescription
+          ),
+          permission: Permission.VIEW_BLOCKLIST,
+        },
+      ],
+    },
+  ];
+
+  return (
+    <>
+      {permissionList
+        .filter((item) => !forNewUsers || item.permission !== Permission.ADMIN)
+        .map((permissionItem) => (
+          <PermissionOption
+            key={`permission-option-${permissionItem.id}`}
+            option={permissionItem}
+            actingUser={actingUser}
+            currentUser={currentUser}
+            currentPermission={currentPermission}
+            onUpdate={(newPermission) => onUpdate(newPermission)}
+          />
+        ))}
+    </>
+  );
+};
+
+export default PermissionEdit;

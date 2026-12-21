@@ -1,0 +1,60 @@
+# Example stack. Copy .env.example to .env first, and create the shared networks:
+#   docker network create npm-cratearr
+#   docker network create arr-requests
+services:
+  cratearr:
+    image: ghcr.io/milangtoth/cratearr:0.1.0
+    container_name: cratearr
+    restart: unless-stopped
+    user: 568:568
+    env_file: .env
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+    ports:
+      - 127.0.0.1:5055:5055
+    volumes:
+      - ./data:/data # must be writable by 568:568
+      # The yt-dlp fallback (M5) also needs a folder that Lidarr sees at the same path:
+      # - /mnt/music/cratearr-staging:/mnt/music/cratearr-staging
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 512m
+    labels:
+      # Watch for new X.Y.Z tags, not only for changes to the pinned one
+      diun.enable: "true"
+      diun.watch_repo: "true"
+      diun.include_tags: ^\d+\.\d+\.\d+$$
+      diun.sort_tags: semver
+    networks:
+      - npm-cratearr # Nginx Proxy Manager reaches Cratearr here
+      - arr-requests # Cratearr reaches Lidarr here
+
+  # Only for trying Cratearr without an existing Lidarr:
+  #   docker compose --profile with-lidarr up -d
+  lidarr:
+    profiles: [with-lidarr]
+    image: lscr.io/linuxserver/lidarr:3.1.6
+    container_name: lidarr
+    restart: unless-stopped
+    environment:
+      PUID: 568
+      PGID: 568
+      TZ: ${TZ:-Etc/UTC}
+    ports:
+      - 127.0.0.1:8686:8686
+    volumes:
+      - ./lidarr:/config
+      - /mnt/music:/mnt/music
+    networks:
+      - arr-requests
+
+networks:
+  npm-cratearr:
+    external: true
+  arr-requests:
+    external: true

@@ -1,0 +1,15 @@
+Cratearr
+Copyright (c) 2026 Cratearr contributors
+
+This product includes software copied and adapted from Seerr
+(https://github.com/seerr-team/seerr), the successor of Overseerr
+(https://github.com/sct/overseerr) and Jellyseerr
+(https://github.com/Fallenbagel/jellyseerr).
+Copyright (c) 2020 sct and Seerr contributors. MIT License.
+
+The full licence text is in THIRD_PARTY_LICENSES.md. Files that contain copied
+or adapted code say so in a header comment.
+
+Cratearr is not affiliated with or endorsed by Seerr, Lidarr, Plex, Jellyfin,
+Emby or any other project it integrates with. Their names and logos belong to
+their owners and are used only to identify the integration.

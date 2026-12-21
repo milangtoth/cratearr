@@ -1,0 +1,15 @@
+# Upstream checkouts used for reference only
+/_reference/
+
+/target/
+node_modules/
+/web/dist/
+.eslintcache
+*.tsbuildinfo
+
+# Local state and secrets
+/data/
+.env
+.env.*
+!.env.example
+.DS_Store

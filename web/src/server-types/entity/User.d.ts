@@ -1,0 +1,60 @@
+// Type declarations generated (tsc --emitDeclarationOnly) from Seerr (https://github.com/seerr-team/seerr) server/entity/User.ts
+// Copyright (c) 2020 sct and Seerr contributors. MIT License. See THIRD_PARTY_LICENSES.md.
+// Temporary: replaced by types generated from Cratearr's OpenAPI spec (docs/03-architecture.md §11).
+import { UserType } from '@server/constants/user';
+import { Watchlist } from '@server/entity/Watchlist';
+import type { QuotaResponse } from '@server/interfaces/api/userInterfaces';
+import type { PermissionCheckOptions } from '@server/lib/permissions';
+import { Permission } from '@server/lib/permissions';
+import Issue from './Issue';
+import { MediaRequest } from './MediaRequest';
+import { UserPushSubscription } from './UserPushSubscription';
+import { UserSettings } from './UserSettings';
+export declare class User {
+    static filterMany(users: User[], showFiltered?: boolean): Partial<User>[];
+    static readonly filteredFields: string[];
+    static readonly hiddenSettingsFields: string[];
+    static readonly serializationExcludedFields: string[];
+    displayName: string;
+    id: number;
+    email: string;
+    plexUsername?: string | null;
+    jellyfinUsername?: string | null;
+    username?: string;
+    password?: string;
+    resetPasswordGuid?: string;
+    recoveryLinkExpirationDate?: Date | null;
+    userType: UserType;
+    plexId?: number | null;
+    jellyfinUserId?: string | null;
+    jellyfinDeviceId?: string | null;
+    jellyfinAuthToken?: string | null;
+    plexToken?: string | null;
+    permissions: number;
+    avatar: string;
+    avatarETag?: string | null;
+    avatarVersion?: string | null;
+    requestCount: number;
+    requests: MediaRequest[];
+    watchlists: Watchlist[];
+    movieQuotaLimit?: number;
+    movieQuotaDays?: number;
+    tvQuotaLimit?: number;
+    tvQuotaDays?: number;
+    settings?: UserSettings;
+    pushSubscriptions: UserPushSubscription[];
+    createdIssues: Issue[];
+    createdAt: Date;
+    updatedAt: Date;
+    warnings: string[];
+    constructor(init?: Partial<User>);
+    filter(showFiltered?: boolean): Partial<User>;
+    toJSON(): Partial<User>;
+    hasPermission(permissions: Permission | Permission[], options?: PermissionCheckOptions): boolean;
+    passwordMatch(password: string): Promise<boolean>;
+    setPassword(password: string): Promise<void>;
+    generatePassword(): Promise<void>;
+    resetPassword(): Promise<void>;
+    setDisplayName(): void;
+    getQuota(): Promise<QuotaResponse>;
+}
