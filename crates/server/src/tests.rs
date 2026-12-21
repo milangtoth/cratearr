@@ -23,7 +23,7 @@ use wiremock::{
 use crate::{
     AppState, app,
     catalog::Providers,
-    config::{Config, EnvLidarr, EnvNtfy, EnvSettings},
+    config::{Config, EnvLidarr, EnvNtfy, EnvSettings, FallbackEnv},
 };
 
 mod music;
@@ -35,6 +35,7 @@ const PASSWORD: &str = "correct horse battery";
 struct Server {
     dir: TempDir,
     env: EnvSettings,
+    fallback: FallbackEnv,
     /// Where the fake metadata providers are
     providers: String,
     state: AppState,
@@ -66,23 +67,34 @@ impl Server {
     }
 
     async fn start_with(env: EnvSettings, providers: &str) -> Self {
+        Self::start_full(env, FallbackEnv::default(), providers).await
+    }
+
+    async fn start_full(env: EnvSettings, fallback: FallbackEnv, providers: &str) -> Self {
         let dir = tempfile::tempdir().unwrap();
-        let state = Self::state(&dir, &env, providers).await;
+        let state = Self::state(&dir, &env, &fallback, providers).await;
         Self {
             dir,
             env,
+            fallback,
             providers: providers.to_owned(),
             state,
         }
     }
 
-    async fn state(dir: &TempDir, env: &EnvSettings, providers: &str) -> AppState {
+    async fn state(
+        dir: &TempDir,
+        env: &EnvSettings,
+        fallback: &FallbackEnv,
+        providers: &str,
+    ) -> AppState {
         let config = Config {
             data_dir: dir.path().into(),
             listen: ([127, 0, 0, 1], 0).into(),
             log_json: false,
             trust_proxy: false,
             env: env.clone(),
+            fallback: fallback.clone(),
         };
         let url = |name: &str| format!("{providers}/{name}/").parse().unwrap();
         let providers = Providers {
@@ -114,7 +126,7 @@ impl Server {
 
     async fn restart(&mut self) {
         self.state.db.close().await;
-        self.state = Self::state(&self.dir, &self.env, &self.providers).await;
+        self.state = Self::state(&self.dir, &self.env, &self.fallback, &self.providers).await;
     }
 
     async fn send(&self, request: Request<Body>) -> Answer {

@@ -171,6 +171,97 @@ impl LidarrInstance {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Trigger {
+    pub enabled: bool,
+    pub hours: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct DaysTrigger {
+    pub enabled: bool,
+    pub days: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Triggers {
+    pub unmapped: Trigger,
+    pub unreachable: Trigger,
+    pub not_grabbed: DaysTrigger,
+}
+
+/// The yt-dlp fallback. Off by default. The folders come from the environment.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct FallbackSettings {
+    pub enabled: bool,
+    pub triggers: Triggers,
+    /// How Lidarr sees the staging folder. Empty means the same path.
+    pub lidarr_staging_path: String,
+    /// Kilobytes per second
+    pub rate_limit_kbps: Option<u32>,
+}
+
+impl Default for Trigger {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            hours: 72,
+        }
+    }
+}
+
+impl Default for DaysTrigger {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            days: 14,
+        }
+    }
+}
+
+impl Default for Triggers {
+    fn default() -> Self {
+        Self {
+            unmapped: Trigger::default(),
+            unreachable: Trigger {
+                enabled: false,
+                hours: 24,
+            },
+            not_grabbed: DaysTrigger::default(),
+        }
+    }
+}
+
+impl FallbackSettings {
+    fn check(&self) -> ApiResult<()> {
+        let t = &self.triggers;
+        let hours = |hours: u32| (1..=24 * 365).contains(&hours);
+        if !hours(t.unmapped.hours)
+            || !hours(t.unreachable.hours)
+            || !(1..=365).contains(&t.not_grabbed.days)
+        {
+            return Err(ApiError::bad_request("A trigger waits 1 hour or more."));
+        }
+        if self
+            .rate_limit_kbps
+            .is_some_and(|rate| !(1..=1_000_000).contains(&rate))
+        {
+            return Err(ApiError::bad_request("The speed limit is not valid."));
+        }
+        let path = self.lidarr_staging_path.trim();
+        if !path.is_empty() && (!path.starts_with('/') || path.contains(['\0', '\n'])) {
+            return Err(ApiError::bad_request(
+                "Enter the folder as Lidarr sees it, starting with a slash.",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Internal {
@@ -188,6 +279,7 @@ struct Stored {
     lidarr: Vec<LidarrInstance>,
     metadata: MetadataSettings,
     notifications: NotificationSettings,
+    fallback: FallbackSettings,
     internal: Internal,
 }
 
@@ -205,6 +297,7 @@ impl Settings {
             lidarr: read(&db, "lidarr").await?,
             metadata: read(&db, "metadata").await?,
             notifications: read(&db, "notifications").await?,
+            fallback: read(&db, "fallback").await?,
             internal: read(&db, "internal").await?,
         };
         let settings = Self {
@@ -443,6 +536,25 @@ impl Settings {
         let mut stored = self.stored.write().await;
         write(&self.db, "notifications", &new).await?;
         stored.notifications = new;
+        Ok(())
+    }
+
+    // Fallback --------------------------------------------------------------
+
+    pub async fn fallback(&self) -> FallbackSettings {
+        self.stored.read().await.fallback.clone()
+    }
+
+    pub async fn update_fallback(&self, mut new: FallbackSettings) -> ApiResult<()> {
+        new.lidarr_staging_path = new
+            .lidarr_staging_path
+            .trim()
+            .trim_end_matches('/')
+            .to_owned();
+        new.check()?;
+        let mut stored = self.stored.write().await;
+        write(&self.db, "fallback", &new).await?;
+        stored.fallback = new;
         Ok(())
     }
 

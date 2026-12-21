@@ -15,6 +15,7 @@ const messages = defineMessages('components.Settings', {
   menuMetadata: 'Metadata',
   menuNotifications: 'Notifications',
   menuServices: 'Services',
+  menuFallback: 'Fallback',
   menuJobs: 'Jobs & Cache',
 });
 
@@ -54,6 +55,11 @@ const SettingsLayout = ({ children }: SettingsLayoutProps) => {
       text: intl.formatMessage(messages.menuNotifications),
       route: '/settings/notifications/ntfy',
       regex: /^\/settings\/notifications/,
+    },
+    {
+      text: intl.formatMessage(messages.menuFallback),
+      route: '/settings/fallback',
+      regex: /^\/settings\/fallback/,
     },
     {
       text: intl.formatMessage(messages.menuJobs),

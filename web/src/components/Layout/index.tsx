@@ -7,6 +7,7 @@ import SearchInput from '@app/components/Layout/SearchInput';
 import Sidebar from '@app/components/Layout/Sidebar';
 import UserDropdown from '@app/components/Layout/UserDropdown';
 import UserWarnings from '@app/components/Layout/UserWarnings';
+import useFallbackCount from '@app/hooks/useFallbackCount';
 import useLocale from '@app/hooks/useLocale';
 import useSettings from '@app/hooks/useSettings';
 import { useUser } from '@app/hooks/useUser';
@@ -27,6 +28,7 @@ const Layout = ({ children }: LayoutProps) => {
   const router = useRouter();
   const { currentSettings } = useSettings();
   const { setLocale } = useLocale();
+  const fallbackReviewCount = useFallbackCount();
   const { data: requestResponse, mutate: revalidateRequestsCount } = useSWR(
     '/api/v1/request/count',
     {
@@ -77,6 +79,7 @@ const Layout = ({ children }: LayoutProps) => {
         setClosed={() => setSidebarOpen(false)}
         pendingRequestsCount={requestResponse?.pending ?? 0}
         openIssuesCount={issueResponse?.open ?? 0}
+        fallbackReviewCount={fallbackReviewCount}
         revalidateIssueCount={() => revalidateIssueCount()}
         revalidateRequestsCount={() => revalidateRequestsCount()}
       />
@@ -84,6 +87,7 @@ const Layout = ({ children }: LayoutProps) => {
         <MobileMenu
           pendingRequestsCount={requestResponse?.pending ?? 0}
           openIssuesCount={issueResponse?.open ?? 0}
+          fallbackReviewCount={fallbackReviewCount}
           revalidateIssueCount={() => revalidateIssueCount()}
           revalidateRequestsCount={() => revalidateRequestsCount()}
         />

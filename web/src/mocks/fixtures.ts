@@ -1,4 +1,12 @@
 import type { User } from '@app/hooks/useUser';
+import type {
+  FallbackCandidate,
+  FallbackHealth,
+  FallbackJob,
+  FallbackJobDetail,
+  FallbackSettings,
+  WantedTrack,
+} from '@app/types/fallback';
 import type { Album, AlbumSummary, Artist } from '@app/types/music';
 import type { MusicRequest, RequestPage } from '@app/types/request';
 import { DiscoverSliderType } from '@server/constants/discover';
@@ -56,6 +64,7 @@ const publicSettings = {
   youtubeUrl: '',
   versionCheck: false,
   plexClientIdentifier: '',
+  fallbackEnabled: true,
 };
 
 const artist: Artist = {
@@ -93,7 +102,7 @@ const albumSummary: AlbumSummary = {
 
 // Available, downloading, partially available, deleted, a download with a warning and one nobody asked for
 const albumSummaries: AlbumSummary[] = [
-  albumSummary,
+  { ...albumSummary, lossy: { codec: 'opus', bitrateKbps: 128 } },
   {
     ...albumSummary,
     id: 'deezer:3',
@@ -117,6 +126,27 @@ const albumSummaries: AlbumSummary[] = [
     },
   },
   { ...albumSummary, id: 'deezer:8', title: 'Sixth', status: undefined },
+  {
+    ...albumSummary,
+    id: 'deezer:9',
+    title: 'Seventh',
+    status: 3,
+    lossy: null,
+    download: { progress: 0, timeLeft: null, state: 'review', message: null },
+  },
+  {
+    ...albumSummary,
+    id: 'deezer:10',
+    title: 'Eighth',
+    status: 3,
+    lossy: null,
+    download: {
+      progress: 0.6,
+      timeLeft: null,
+      state: 'tagging',
+      message: null,
+    },
+  },
 ];
 
 const albumOf = (summary: AlbumSummary): Album => ({
@@ -165,7 +195,7 @@ const request: MusicRequest = {
 };
 
 const requestPage: RequestPage = {
-  pageInfo: { pages: 1, pageSize: 10, results: 3, page: 1 },
+  pageInfo: { pages: 1, pageSize: 10, results: 4, page: 1 },
   results: [
     request,
     {
@@ -181,6 +211,8 @@ const requestPage: RequestPage = {
           musicId: 'deezer:2',
           title: 'First Example',
           status: 5,
+          lossy: { codec: 'opus', bitrateKbps: 128 },
+          canFallback: false,
         },
       ],
       fulfillmentState: 'sent',
@@ -198,13 +230,263 @@ const requestPage: RequestPage = {
           title: 'Second',
           status: 3,
           download,
+          canFallback: false,
+          fallbackJob: { id: 3, state: 'downloading', error: null },
         },
       ],
       modifiedBy: requester,
       fulfillmentState: 'sent',
     },
+    {
+      ...request,
+      id: 4,
+      status: 2,
+      monitor: null,
+      artist: { ...media, status: 5 },
+      albums: [
+        {
+          ...media,
+          id: 4,
+          musicId: 'deezer:5',
+          title: 'Third',
+          status: 3,
+          canFallback: true,
+        },
+        {
+          ...media,
+          id: 5,
+          musicId: 'deezer:7',
+          title: 'A Much Longer Album Title That Has to Wrap on a Phone',
+          status: 3,
+          canFallback: true,
+          fallbackJob: {
+            id: 7,
+            state: 'failed',
+            error: 'No match was good enough to download.',
+          },
+        },
+        {
+          ...media,
+          id: 6,
+          musicId: 'deezer:9',
+          title: 'Seventh',
+          status: 3,
+          canFallback: false,
+          fallbackJob: { id: 1, state: 'review', error: null },
+        },
+      ],
+      fulfillmentState: 'sent',
+    },
   ],
 };
+
+// Fallback
+
+const fallbackSettings: FallbackSettings = {
+  enabled: true,
+  triggers: {
+    unmapped: { enabled: true, hours: 72 },
+    unreachable: { enabled: false, hours: 24 },
+    notGrabbed: { enabled: true, days: 14 },
+  },
+  lidarrStagingPath: '/downloads/cratearr',
+  rateLimitKbps: null,
+};
+
+const healthy: FallbackHealth = {
+  available: true,
+  reason: null,
+  programs: [
+    { name: 'yt-dlp', version: '2026.11.04', error: null },
+    { name: 'deno', version: '2.1.4', error: null },
+    { name: 'ffmpeg', version: '7.1', error: null },
+  ],
+  stagingDir: { path: '/staging', error: null },
+  libraryDir: { path: null, error: null },
+  cookies: true,
+  lastSuccessAt: '2026-12-20T18:30:00.000Z',
+  lastError: null,
+  pausedUntil: null,
+  ytDlpOutdated: false,
+};
+
+const withoutDeno: FallbackHealth = {
+  ...healthy,
+  available: false,
+  reason: 'deno is missing. yt-dlp needs it to read YouTube.',
+  programs: [
+    healthy.programs[0],
+    { name: 'deno', version: null, error: 'Not found in PATH' },
+    healthy.programs[2],
+  ],
+  stagingDir: { path: null, error: null },
+  cookies: false,
+  lastSuccessAt: null,
+  lastError: 'YouTube asked for a sign-in (HTTP 403).',
+  pausedUntil: '2026-12-21T12:30:00.000Z',
+  ytDlpOutdated: true,
+};
+
+const wanted: WantedTrack[] = [
+  ['Opening', 185],
+  ['Second Wind', 240],
+  ['Interlude', 62],
+  ['The Long Way Round, Part One', 412],
+  ['Closing Time', 305],
+].map(([title, durationS], index) => ({
+  disc: 1,
+  position: index + 1,
+  title: title as string,
+  durationS: durationS as number,
+}));
+
+const source = (
+  index: number,
+  title: string,
+  durationS: number | null,
+  score: number
+) => ({
+  url: `https://music.youtube.com/watch?v=track${index}`,
+  title,
+  durationS,
+  channel: 'The Examples - Topic',
+  score,
+});
+
+const candidates: FallbackCandidate[] = [
+  {
+    title: 'First Example',
+    artist: 'The Examples',
+    url: 'https://music.youtube.com/playlist?list=OLAK5uy_one',
+    byTrack: false,
+    score: 0.78,
+    tracks: [
+      source(1, 'Opening', 185, 0.98),
+      source(2, 'Second Wind', 241, 0.96),
+      null,
+      source(4, 'The Long Way Round (Part 1) [Live]', 468, 0.52),
+      source(5, 'Closing Time', 305, 0.97),
+    ],
+    notes: [
+      'Track 3 is missing from this playlist.',
+      'Track 4 looks like a live version.',
+    ],
+  },
+  {
+    title: 'First Example (Deluxe)',
+    artist: 'The Examples',
+    url: 'https://music.youtube.com/playlist?list=OLAK5uy_two',
+    byTrack: false,
+    score: 0.71,
+    tracks: wanted.map((track, index) =>
+      source(index + 1, track.title, (track.durationS ?? 0) + 1, 0.9)
+    ),
+    notes: ['The title says Deluxe.'],
+  },
+  {
+    title: 'Single tracks',
+    artist: 'The Examples',
+    url: 'https://music.youtube.com/search?q=The+Examples+First+Example',
+    byTrack: true,
+    score: 0.64,
+    tracks: wanted.map((track, index) =>
+      source(index + 1, track.title, track.durationS, 0.75)
+    ),
+    notes: [],
+  },
+];
+
+const jobBase: FallbackJob = {
+  id: 1,
+  state: 'review',
+  trigger: 'manual',
+  requestId: 4,
+  artist: { musicId: 'deezer:1', title: 'The Examples' },
+  album: {
+    musicId: 'deezer:9',
+    title: 'Seventh',
+    image: null,
+    releaseDate: '2020-02-20',
+  },
+  placement: null,
+  score: 0.78,
+  progress: 0,
+  tracksTotal: 5,
+  tracksDone: 0,
+  error: null,
+  codec: null,
+  bitrateKbps: null,
+  createdAt: '2026-12-21T09:00:00.000Z',
+  updatedAt: '2026-12-21T09:05:00.000Z',
+};
+
+const jobs: FallbackJob[] = [
+  jobBase,
+  {
+    ...jobBase,
+    id: 2,
+    state: 'matching',
+    trigger: 'unmapped',
+    album: { ...jobBase.album, title: 'Matching Example' },
+    score: null,
+  },
+  {
+    ...jobBase,
+    id: 3,
+    state: 'downloading',
+    trigger: 'unreachable',
+    album: { ...jobBase.album, title: 'Second' },
+    score: 0.91,
+    progress: 0.42,
+    tracksDone: 2,
+  },
+  {
+    ...jobBase,
+    id: 4,
+    state: 'queued',
+    trigger: 'notGrabbed',
+    album: { ...jobBase.album, title: 'Queued Example' },
+    score: 0.88,
+  },
+  {
+    ...jobBase,
+    id: 5,
+    state: 'done',
+    album: { ...jobBase.album, title: 'First Example' },
+    score: 0.93,
+    progress: 1,
+    tracksDone: 5,
+    placement: 'lidarr',
+    codec: 'opus',
+    bitrateKbps: 128,
+  },
+  {
+    ...jobBase,
+    id: 6,
+    state: 'cancelled',
+    album: { ...jobBase.album, title: 'Cancelled Example' },
+  },
+  {
+    ...jobBase,
+    id: 7,
+    state: 'failed',
+    album: {
+      ...jobBase.album,
+      title: 'A Much Longer Album Title That Has to Wrap on a Phone',
+    },
+    score: 0.41,
+    error: 'No match was good enough to download.',
+  },
+];
+
+const jobDetails = Object.fromEntries(
+  jobs.map((job): [string, FallbackJobDetail] => [
+    `/api/v1/fallback/${job.id}`,
+    { ...job, wanted, candidates: job.state === 'review' ? candidates : [] },
+  ])
+);
+
+let healthChecks = 0;
 
 const quota = { used: 0, restricted: false };
 
@@ -231,6 +513,19 @@ export const fixtures: Record<string, unknown> = {
     isBuiltIn: true,
   })),
   '/api/v1/request': requestPage,
+  '/api/v1/settings/fallback': fallbackSettings,
+  'post /api/v1/settings/fallback': fallbackSettings,
+  '/api/v1/settings/fallback/health': healthy,
+  // The second check finds deno missing, the third finds it again
+  'post /api/v1/settings/fallback/health': () =>
+    healthChecks++ % 2 === 0 ? withoutDeno : healthy,
+  '/api/v1/fallback': {
+    pageInfo: { pages: 1, pageSize: 10, results: jobs.length, page: 1 },
+    results: jobs,
+  },
+  '/api/v1/fallback/count': { review: 1, active: 3, failed: 1 },
+  ...jobDetails,
+  'post /api/v1/request/4/fallback': {},
   '/api/v1/request/2/candidates/1': [{ ...artist, linked: true }],
   '/api/v1/service/lidarr': [],
   '/api/v1/settings/notifications/ntfy': {

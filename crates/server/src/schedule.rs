@@ -10,7 +10,7 @@ use std::{
 use serde_json::{Value, json};
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::{AppState, auth::now, images, sync};
+use crate::{AppState, auth::now, fallback, images, sync};
 
 const DAY: i64 = 24 * 60 * 60;
 /// How long after a failure a job runs again, unless it is due sooner
@@ -33,7 +33,7 @@ struct Def {
     at_startup: bool,
 }
 
-const JOBS: [Def; 5] = [
+const JOBS: [Def; 7] = [
     Def {
         id: "lidarr-scan",
         name: "Lidarr library scan",
@@ -64,6 +64,22 @@ const JOBS: [Def; 5] = [
         interval: "fixed",
         schedule: "0 0 4 * * *",
         when: When::Daily(4 * 3600),
+        at_startup: false,
+    },
+    Def {
+        id: "fulfillment-tick",
+        name: "Fallback triggers",
+        interval: "minutes",
+        schedule: "0 */5 * * * *",
+        when: When::Every(5 * 60),
+        at_startup: false,
+    },
+    Def {
+        id: "ytdlp-health",
+        name: "Fallback health check",
+        interval: "fixed",
+        schedule: "0 0 2 * * *",
+        when: When::Daily(2 * 3600),
         at_startup: false,
     },
     Def {
@@ -278,6 +294,14 @@ pub async fn execute(state: &AppState, id: &str, forced: bool) -> anyhow::Result
         "download-sync" => {
             if forced || something_is_processing(state).await {
                 sync::download_sync(state).await?;
+            }
+            Ok(())
+        }
+        "fulfillment-tick" => fallback::tick(state).await,
+        "ytdlp-health" => {
+            // Not while it is off: then no program is ever started.
+            if state.settings.fallback().await.enabled {
+                fallback::check_health(state).await;
             }
             Ok(())
         }

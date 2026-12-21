@@ -1,6 +1,12 @@
 /** Answers of /request and /service/lidarr. Mirrors crates/server/src/requests.rs. */
 import type { User } from '@app/hooks/useUser';
-import type { AlbumSummary, ArtistSummary, Download } from '@app/types/music';
+import type { FallbackId, FallbackState } from '@app/types/fallback';
+import type {
+  AlbumSummary,
+  ArtistSummary,
+  Download,
+  Lossy,
+} from '@app/types/music';
 import type { MediaRequestStatus, MediaStatus } from '@server/constants/media';
 
 export interface RequestMedia {
@@ -15,6 +21,14 @@ export interface RequestMedia {
   status: MediaStatus;
   download?: Download | null;
   needsMapping: boolean;
+  lossy?: Lossy | null;
+  /** Albums only: whether this viewer can start a fallback now. */
+  canFallback?: boolean;
+  fallbackJob?: {
+    id: FallbackId;
+    state: FallbackState;
+    error: string | null;
+  } | null;
 }
 
 /** `all` and `future` are about the artist; `null` means only the albums. */

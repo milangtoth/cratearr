@@ -19,7 +19,7 @@ After you add or change a UI text, run `pnpm i18n` in `web/`. It updates `en.jso
 | `crates/core` | Shared enums, permissions and the HTTP client |
 | `crates/lidarr` | Lidarr API client |
 | `crates/metadata` | Lidarr, Deezer, iTunes, Last.fm and Wikidata answers as shared types |
-| `crates/fallback` | Stub until M5 |
+| `crates/fallback` | yt-dlp fallback: matching, downloading, tagging, naming (no database). The queue is `crates/server/src/fallback/` |
 | `web/` | React UI, adapted from Seerr |
 | `web/src/compat/next` | Small replacements for the `next/*` modules Seerr uses |
 | `web/src/pages` | One file per route, in Next.js naming (`[artistId]`) |
@@ -37,6 +37,14 @@ Seerr is MIT licensed, so we may reuse its code but must keep its notice.
 - Files that can't hold a comment (JSON, images) go in the table in
   `THIRD_PARTY_LICENSES.md`.
 - Never use Seerr's name or logo as ours.
+
+## The fallback's tests
+
+They need no internet, yt-dlp, deno or ffmpeg: `crates/server/src/tests/requests/fallback.rs`
+writes shell scripts that stand in for the programs (they log every call and copy
+`fixtures/silence.opus`), and the stateful fake Lidarr is in `tests/requests.rs`. Never
+run the real programs in a test, and keep real YouTube calls to a few by hand; 429
+and 403 mean stop.
 
 ## Rules
 

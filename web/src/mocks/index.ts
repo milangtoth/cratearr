@@ -8,10 +8,12 @@ import { fixtures } from './fixtures';
 const mockAdapter: AxiosAdapter = async (config) => {
   const method = (config.method ?? 'get').toLowerCase();
   const { pathname } = new URL(config.url ?? '', window.location.origin);
-  const body =
+  const fixture =
     method === 'get'
       ? fixtures[pathname]
       : (fixtures[`${method} ${pathname}`] ?? {});
+  // A function answers differently each time
+  const body = typeof fixture === 'function' ? fixture() : fixture;
   const response = {
     data: body ?? { message: 'Not mocked' },
     status: body === undefined ? 404 : 200,

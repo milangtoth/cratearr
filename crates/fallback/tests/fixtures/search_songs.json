@@ -1,0 +1,42 @@
+{
+  "id": "Daft Punk Aerodynamic - songs",
+  "title": "Daft Punk Aerodynamic - songs",
+  "_type": "playlist",
+  "entries": [
+    {
+      "title": "Aerodynamic",
+      "id": "52fNscjkST4",
+      "url": "https://music.youtube.com/watch?v=52fNscjkST4",
+      "ie_key": "Youtube",
+      "_type": "url"
+    },
+    {
+      "title": "Aerodynamic (Daft Punk Remix)",
+      "id": "2NKWW42G1b8",
+      "url": "https://music.youtube.com/watch?v=2NKWW42G1b8",
+      "ie_key": "Youtube",
+      "_type": "url"
+    },
+    {
+      "title": "One More Time / Aerodynamic",
+      "id": "MNVcs2RSG60",
+      "url": "https://music.youtube.com/watch?v=MNVcs2RSG60",
+      "ie_key": "Youtube",
+      "_type": "url"
+    },
+    {
+      "title": "Aéro Dynamik (2009 Remaster)",
+      "id": "OMSFr2-QeR8",
+      "url": "https://music.youtube.com/watch?v=OMSFr2-QeR8",
+      "ie_key": "Youtube",
+      "_type": "url"
+    },
+    {
+      "title": "Aerodynamic",
+      "id": "wC6cae8OB5s",
+      "url": "https://music.youtube.com/watch?v=wC6cae8OB5s",
+      "ie_key": "Youtube",
+      "_type": "url"
+    }
+  ]
+}

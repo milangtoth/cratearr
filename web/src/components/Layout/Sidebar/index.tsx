@@ -8,6 +8,7 @@ import { Permission, useUser } from '@app/hooks/useUser';
 import defineMessages from '@app/utils/defineMessages';
 import { Transition, TransitionChild } from '@headlessui/react';
 import {
+  ArrowDownTrayIcon,
   ClockIcon,
   CogIcon,
   ExclamationTriangleIcon,
@@ -29,6 +30,7 @@ export const menuMessages = defineMessages('components.Layout.Sidebar', {
   browsealbums: 'Albums',
   browseartists: 'Artists',
   requests: 'Requests',
+  fallback: 'Fallback',
   blocklist: 'Blocklist',
   issues: 'Issues',
   users: 'Users',
@@ -40,6 +42,8 @@ interface SidebarProps {
   setClosed: () => void;
   pendingRequestsCount: number;
   openIssuesCount: number;
+  /** Reviews waiting, or null to leave the Fallback link out */
+  fallbackReviewCount: number | null;
   revalidateIssueCount: () => void;
   revalidateRequestsCount: () => void;
 }
@@ -79,6 +83,13 @@ const SidebarLinks: SidebarLinkProps[] = [
     messagesKey: 'requests',
     svgIcon: <ClockIcon className="mr-3 h-6 w-6" />,
     activeRegExp: /^\/requests/,
+  },
+  {
+    href: '/fallback',
+    messagesKey: 'fallback',
+    svgIcon: <ArrowDownTrayIcon className="mr-3 h-6 w-6" />,
+    activeRegExp: /^\/fallback/,
+    requiredPermission: Permission.MANAGE_REQUESTS,
   },
   {
     href: '/blocklist',
@@ -126,6 +137,7 @@ const Sidebar = ({
   setClosed,
   pendingRequestsCount,
   openIssuesCount,
+  fallbackReviewCount,
   revalidateIssueCount,
   revalidateRequestsCount,
 }: SidebarProps) => {
@@ -200,12 +212,15 @@ const Sidebar = ({
                       </span>
                     </div>
                     <nav className="mt-10 flex-1 space-y-4 px-4">
-                      {SidebarLinks.filter((link) =>
-                        link.requiredPermission
-                          ? hasPermission(link.requiredPermission, {
-                              type: link.permissionType ?? 'and',
-                            })
-                          : true
+                      {SidebarLinks.filter(
+                        (link) =>
+                          (link.href !== '/fallback' ||
+                            fallbackReviewCount !== null) &&
+                          (link.requiredPermission
+                            ? hasPermission(link.requiredPermission, {
+                                type: link.permissionType ?? 'and',
+                              })
+                            : true)
                       ).map((sidebarLink) => {
                         return (
                           <Link
@@ -268,12 +283,15 @@ const Sidebar = ({
                 </span>
               </div>
               <nav className="mt-8 flex-1 space-y-4 px-4">
-                {SidebarLinks.filter((link) =>
-                  link.requiredPermission
-                    ? hasPermission(link.requiredPermission, {
-                        type: link.permissionType ?? 'and',
-                      })
-                    : true
+                {SidebarLinks.filter(
+                  (link) =>
+                    (link.href !== '/fallback' ||
+                      fallbackReviewCount !== null) &&
+                    (link.requiredPermission
+                      ? hasPermission(link.requiredPermission, {
+                          type: link.permissionType ?? 'and',
+                        })
+                      : true)
                 ).map((sidebarLink) => {
                   return (
                     <Link
@@ -303,6 +321,20 @@ const Sidebar = ({
                               }`}
                             >
                               {pendingRequestsCount}
+                            </Badge>
+                          </div>
+                        )}
+                      {sidebarLink.messagesKey === 'fallback' &&
+                        !!fallbackReviewCount && (
+                          <div className="ml-auto flex">
+                            <Badge
+                              className={`rounded-md bg-gradient-to-br ${
+                                router.pathname.match(sidebarLink.activeRegExp)
+                                  ? 'border-indigo-600 from-indigo-700 to-purple-700'
+                                  : 'border-indigo-500 from-indigo-600 to-purple-600'
+                              }`}
+                            >
+                              {fallbackReviewCount}
                             </Badge>
                           </div>
                         )}

@@ -5,7 +5,9 @@ use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::Serialize;
 use utoipa::{OpenApi, ToSchema};
 
-use crate::{AppState, admin, auth, error::ApiResult, music, requests, setup, users, webhook};
+use crate::{
+    AppState, admin, auth, error::ApiResult, fallback, music, requests, setup, users, webhook,
+};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Set at build time; must match the frontend's `COMMIT_TAG` (StatusChecker compares them).
@@ -35,6 +37,7 @@ pub fn router() -> Router<AppState> {
         .merge(music::router())
         .merge(requests::router())
         .merge(admin::router())
+        .merge(fallback::router())
         .merge(webhook::router())
         .route("/openapi.json", get(|| async { Json(ApiDoc::openapi()) }))
 }
@@ -130,6 +133,8 @@ pub struct PublicSettingsResponse {
     youtube_url: String,
     version_check: bool,
     plex_client_identifier: String,
+    /// The fallback is on and its programs and folders work.
+    fallback_enabled: bool,
 }
 
 #[utoipa::path(get, path = "/api/v1/settings/public", tag = "public",
@@ -171,5 +176,6 @@ pub async fn public_settings(
         youtube_url: String::new(),
         version_check: main.version_check,
         plex_client_identifier: String::new(),
+        fallback_enabled: fallback::active(&state).await,
     }))
 }

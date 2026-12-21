@@ -40,6 +40,7 @@ const defaultSettings = {
   youtubeUrl: '',
   versionCheck: true,
   plexClientIdentifier: '',
+  fallbackEnabled: false,
 };
 
 export const SettingsContext = React.createContext<SettingsContextProps>({

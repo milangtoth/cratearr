@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- yt-dlp fallback (off by default): for chosen albums of an approved request,
+  Cratearr finds the album on YouTube Music, downloads it with yt-dlp, tags it
+  with its cover and hands it to Lidarr. Music Lidarr can't take goes to a library
+  folder. Fallback albums show a Lossy badge until Lidarr upgrades them.
+- Start it by hand (Manage requests, or the new Use Fallback Downloads permission for
+  your own requests), or let three switches start it after waiting: no match, Lidarr
+  unreachable, nothing grabbed. A review page lists unsure matches.
+- Settings → Fallback has the switches and a health card for yt-dlp, Deno, ffmpeg
+  and the folders. New environment variables: `CRATEARR_FALLBACK_STAGING_DIR`,
+  `CRATEARR_FALLBACK_LIBRARY_DIR`, `CRATEARR_YT_DLP`, `CRATEARR_DENO`,
+  `CRATEARR_FFMPEG`. The Docker image now has yt-dlp, Deno and ffmpeg.
+- Fix: the request log of what was sent to Lidarr waited for the database lock
+  of its own write and could be lost.
+- New tables only; 0.4.0 still runs on the new database.
+
 ## 0.4.0 (2026-12-21)
 
 - Music that is already in Lidarr shows as available, or partly available, and

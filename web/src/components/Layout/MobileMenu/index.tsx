@@ -7,6 +7,7 @@ import useClickOutside from '@app/hooks/useClickOutside';
 import { Permission, useUser } from '@app/hooks/useUser';
 import { Transition } from '@headlessui/react';
 import {
+  ArrowDownTrayIcon,
   ClockIcon,
   CogIcon,
   EllipsisHorizontalIcon,
@@ -18,6 +19,7 @@ import {
   UsersIcon,
 } from '@heroicons/react/24/outline';
 import {
+  ArrowDownTrayIcon as FilledArrowDownTrayIcon,
   ClockIcon as FilledClockIcon,
   CogIcon as FilledCogIcon,
   ExclamationTriangleIcon as FilledExclamationTriangleIcon,
@@ -36,6 +38,8 @@ import { useIntl } from 'react-intl';
 interface MobileMenuProps {
   pendingRequestsCount: number;
   openIssuesCount: number;
+  /** Reviews waiting, or null to leave the Fallback link out */
+  fallbackReviewCount: number | null;
   revalidateIssueCount: () => void;
   revalidateRequestsCount: () => void;
 }
@@ -55,6 +59,7 @@ interface MenuLink {
 const MobileMenu = ({
   pendingRequestsCount,
   openIssuesCount,
+  fallbackReviewCount,
   revalidateIssueCount,
   revalidateRequestsCount,
 }: MobileMenuProps) => {
@@ -103,6 +108,14 @@ const MobileMenu = ({
       activeRegExp: /^\/requests/,
     },
     {
+      href: '/fallback',
+      content: intl.formatMessage(menuMessages.fallback),
+      svgIcon: <ArrowDownTrayIcon className="h-6 w-6" />,
+      svgIconSelected: <FilledArrowDownTrayIcon className="h-6 w-6" />,
+      activeRegExp: /^\/fallback/,
+      requiredPermission: Permission.MANAGE_REQUESTS,
+    },
+    {
       href: '/blocklist',
       content: intl.formatMessage(menuMessages.blocklist),
       svgIcon: <EyeSlashIcon className="h-6 w-6" />,
@@ -149,10 +162,11 @@ const MobileMenu = ({
 
   const filteredLinks = menuLinks.filter(
     (link) =>
-      !link.requiredPermission ||
-      hasPermission(link.requiredPermission, {
-        type: link.permissionType ?? 'and',
-      })
+      (link.href !== '/fallback' || fallbackReviewCount !== null) &&
+      (!link.requiredPermission ||
+        hasPermission(link.requiredPermission, {
+          type: link.permissionType ?? 'and',
+        }))
   );
 
   useEffect(() => {
@@ -215,6 +229,13 @@ const MobileMenu = ({
                     </Badge>
                   </div>
                 )}
+              {link.href === '/fallback' && !!fallbackReviewCount && (
+                <div className="ml-auto flex">
+                  <Badge className="rounded-md border-indigo-500 bg-gradient-to-br from-indigo-600 to-purple-600">
+                    {fallbackReviewCount}
+                  </Badge>
+                </div>
+              )}
               {link.href === '/issues' &&
                 openIssuesCount > 0 &&
                 hasPermission(Permission.MANAGE_ISSUES) && (

@@ -60,6 +60,23 @@ pub async fn proxy(
     Ok((headers, image).into_response())
 }
 
+/// The image behind a page address such as `/imageproxy?url=…`, for tagging.
+/// The same cache and the same host rules as the proxy. `None` if there is none.
+pub async fn cover(state: &AppState, page_address: &str) -> Option<Vec<u8>> {
+    let params = Url::parse(&format!("http://x{page_address}")).ok()?;
+    let (_, original) = params.query_pairs().find(|(key, _)| key == "url")?;
+    let url = allowed(&original)?;
+    let file = state
+        .image_dir
+        .join(hex::encode(Sha256::digest(url.as_str())));
+    let image = match tokio::fs::read(&file).await {
+        Ok(image) => image,
+        Err(_) => load(state, url, &file).await.ok()?,
+    };
+    // Tags take JPEG and PNG
+    matches!(image_type(&image), Some("image/jpeg" | "image/png")).then_some(image)
+}
+
 async fn load(state: &AppState, url: Url, file: &Path) -> ApiResult<Vec<u8>> {
     let failed = |reason: &dyn std::fmt::Display| {
         tracing::warn!(%reason, "loading an image failed");

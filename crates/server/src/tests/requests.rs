@@ -7,12 +7,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use wiremock::{Request as Received, Respond, matchers::path_regex};
 
 use super::*;
+use crate::config::FallbackEnv;
 use crate::jobs::{self, Kind};
 
 mod availability;
+mod fallback;
 
+/// Track names and an album name that try to leave their folder
+const TRICKS: [&str; 4] = ["../../escape", "/etc/absolute", "a/b\\c", ""];
 const BAND: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const NAMESAKE: &str = "aaaaaaaa-0000-4000-8000-000000000002";
+/// The album cover on Deezer (the test seeds its image cache)
+const COVER: &str = "https://cdn-images.dzcdn.net/images/cover/aaaa/500x500-000000-80-0-0.jpg";
 const FIRST: &str = "bbbbbbbb-0000-4000-8000-000000000001";
 const DRILL: &str = "bbbbbbbb-0000-4000-8000-000000000002";
 const THIRD: &str = "bbbbbbbb-0000-4000-8000-000000000003";
@@ -45,6 +51,45 @@ struct Library {
     empty: bool,
     queue: Vec<Value>,
     history: Vec<Value>,
+    /// What the fake does when told to import files (the fallback's hand-off)
+    import: Import,
+    /// Where imported files go
+    import_dir: Option<std::path::PathBuf>,
+    /// Track files: (id, album id)
+    trackfiles: Vec<(i64, i64)>,
+    next_trackfile: i64,
+    /// Which track (1 to 3) has which track file; a file of Lidarr's own
+    /// (a FLAC) is listed here by the test
+    track_owner: Vec<(i64, i64)>,
+    /// Tracks (1 to 3) that get a file of Lidarr's own while it scans
+    grabbed_during_scan: Vec<i64>,
+    /// Track files that a manual import replaced
+    replaced: Vec<i64>,
+    next_command: i64,
+    /// Commands that import, in order
+    imports: Vec<Value>,
+    /// How often a command answers "started" before it is "completed"
+    started_for: u32,
+    command_polls: std::collections::HashMap<i64, u32>,
+    grabs: u64,
+    /// Album and track names that try to leave their folder
+    tricks: bool,
+}
+
+/// How the fake Lidarr takes files that the fallback gives it.
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Import {
+    /// Its scan imports every file
+    #[default]
+    Scan,
+    /// Its scan imports this many files; the manual import takes the rest
+    Partial(usize),
+    /// Its scan imports nothing; the manual import takes all
+    ManualOnly,
+    /// Nothing is imported, ever
+    Never,
+    /// Everything is imported at once but the command never ends
+    Hangs,
 }
 
 #[derive(Clone, Default)]
@@ -106,6 +151,82 @@ fn found_album(mbid: &str, title: &str, kind: &str, date: &str, artist: &str) ->
         "title": title, "foreignAlbumId": mbid, "albumType": kind, "releaseDate": date,
         "artist": {"artistName": "The Band", "foreignArtistId": artist},
     })
+}
+
+/// Every file below a folder
+fn files_in(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(dir) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                found.push(path);
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Takes files like Lidarr does with `importMode: move`: out of the folder,
+/// into a library, with a track file each. The album is the first one it has.
+fn import_files(library: &mut Library, command: &str, body: &Value) {
+    let mode = library.import;
+    let files: Vec<std::path::PathBuf> = if command == "ManualImport" {
+        let paths = body["files"].as_array().unwrap();
+        paths
+            .iter()
+            .map(|file| file["path"].as_str().unwrap().into())
+            .collect()
+    } else {
+        files_in(std::path::Path::new(body["path"].as_str().unwrap()))
+    };
+    let take = match (mode, command) {
+        (Import::Never, _) | (Import::ManualOnly, "DownloadedAlbumsScan") => 0,
+        (Import::Partial(count), "DownloadedAlbumsScan") => count,
+        _ => files.len(),
+    };
+    let dir = library.import_dir.clone().expect("a folder for imports");
+    let album = library
+        .albums
+        .iter()
+        .position(|album| album.mbid == FIRST)
+        .expect("an album");
+    let tracks: Vec<i64> = if command == "ManualImport" {
+        let items = body["files"].as_array().unwrap();
+        items
+            .iter()
+            .map(|file| file["trackIds"][0].as_i64().unwrap() - 1000)
+            .collect()
+    } else {
+        (1..).take(files.len()).collect()
+    };
+    for (path, track) in files.into_iter().zip(tracks).take(take) {
+        let owner = library.track_owner.iter().position(|(n, _)| *n == track);
+        if let Some(index) = owner {
+            // A scan refuses a track that has a file; a manual import replaces it
+            if command != "ManualImport" {
+                continue;
+            }
+            let (_, old) = library.track_owner.remove(index);
+            library.trackfiles.retain(|(id, _)| *id != old);
+            library.replaced.push(old);
+        }
+        let name = path.file_name().unwrap();
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::rename(&path, dir.join(name)).unwrap();
+        library.next_trackfile += 1;
+        let id = 500 + library.next_trackfile;
+        library.trackfiles.push((id, library.albums[album].id));
+        library.track_owner.push((track, id));
+        library.albums[album].files += 1;
+    }
 }
 
 fn invalid(property: &str, code: Option<&str>, message: &str) -> (u16, Value) {
@@ -247,9 +368,63 @@ fn lidarr(library: &mut Library, request: &Received) -> (u16, Value) {
             library.tags = serde_json::from_value(body["tags"].clone()).unwrap();
             (202, json!([]))
         }
+        ("GET", "trackfile") => {
+            let album: i64 = query("albumId").unwrap().parse().unwrap();
+            let files = library.trackfiles.iter().filter(|(_, a)| *a == album);
+            let files = files.map(
+                |(id, a)| json!({"id": id, "albumId": a, "path": format!("/music/{id}.opus")}),
+            );
+            (200, files.collect())
+        }
+        ("GET", "track") => {
+            let owner = library.track_owner.clone();
+            let tracks = (1..=3).map(|n| {
+                let file = owner
+                    .iter()
+                    .find(|(track, _)| *track == n)
+                    .map(|(_, id)| *id);
+                json!({"id": 1000 + n, "title": format!("Track {n}"), "trackNumber": n.to_string(),
+                       "absoluteTrackNumber": n, "mediumNumber": 1,
+                       "hasFile": file.is_some(), "trackFileId": file.unwrap_or(0)})
+            });
+            (200, tracks.collect())
+        }
+        ("GET", "history") => (200, json!({"totalRecords": library.grabs, "records": []})),
+        ("GET", "manualimport") => {
+            let folder = query("folder").unwrap();
+            let files = files_in(std::path::Path::new(&folder));
+            let items = files.iter().enumerate().map(|(index, path)| {
+                json!({"id": index + 1, "path": path.display().to_string(), "albumReleaseId": 5,
+                       "quality": {"quality": {"id": 4, "name": "MP3-320"}}, "rejections": []})
+            });
+            (200, items.collect())
+        }
+        ("POST", "manualimport") => (202, json!([])),
+        ("GET", command) if command.starts_with("command/") => {
+            let id: i64 = command.trim_start_matches("command/").parse().unwrap();
+            let polls = library.command_polls.entry(id).or_default();
+            *polls += 1;
+            let done = library.import != Import::Hangs && *polls > library.started_for;
+            let status = if done { "completed" } else { "started" };
+            (200, json!({"id": id, "status": status}))
+        }
         ("POST", "command") => {
-            library.commands.push(body);
-            (201, json!({}))
+            let name = body["name"].as_str().unwrap_or_default().to_owned();
+            library.next_command += 1;
+            let id = library.next_command;
+            if name == "DownloadedAlbumsScan" || name == "ManualImport" {
+                library.imports.push(body.clone());
+                if name == "DownloadedAlbumsScan" {
+                    for track in std::mem::take(&mut library.grabbed_during_scan) {
+                        library.trackfiles.push((900 + track, 71));
+                        library.track_owner.push((track, 900 + track));
+                    }
+                }
+                import_files(library, &name, &body);
+            } else {
+                library.commands.push(body);
+            }
+            (201, json!({"id": id, "status": "queued"}))
         }
         other => panic!("unexpected call: {other:?}"),
     }
@@ -281,6 +456,25 @@ impl Respond for Fake {
             ];
             match path.trim_start_matches("/deezer/") {
                 "artist/399" => (200, artist),
+                "album/201" => (
+                    200,
+                    json!({"id": 201, "title": "First (Remastered 2009)", "record_type": "album",
+                           "release_date": "2009-01-01", "artist": artist, "nb_tracks": 3,
+                           "duration": 620, "cover_big": COVER}),
+                ),
+                "album/201/tracks" => {
+                    let names = if library.tricks {
+                        TRICKS
+                    } else {
+                        ["Alpha", "Bravo", "Charlie", ""]
+                    };
+                    let tracks = [(names[0], 200), (names[1], 180), (names[2], 240)];
+                    let data = tracks.iter().enumerate().map(|(index, (title, seconds))| {
+                        json!({"id": 9000 + index, "title": title, "duration": seconds,
+                               "track_position": index + 1, "disk_number": 1, "artist": artist})
+                    });
+                    (200, json!({"data": data.collect::<Vec<_>>(), "total": 3}))
+                }
                 "artist/399/albums" => (200, json!({"data": all, "total": 3})),
                 _ => (
                     200,
@@ -301,6 +495,10 @@ struct Setup {
 
 impl Setup {
     async fn new() -> Self {
+        Self::with_fallback(FallbackEnv::default()).await
+    }
+
+    async fn with_fallback(fallback: FallbackEnv) -> Self {
         let http = MockServer::start().await;
         let fake = Fake::default();
         Mock::given(path_regex(".*"))
@@ -315,7 +513,10 @@ impl Setup {
             application_url: Some("https://music.example.com".into()),
             ..EnvSettings::default()
         };
-        let (server, owner) = Server::start_with(env, &http.uri()).await.set_up().await;
+        let (server, owner) = Server::start_full(env, fallback, &http.uri())
+            .await
+            .set_up()
+            .await;
         let address = http.address();
         let lidarr = json!({
             "name": "Lidarr", "hostname": "127.0.0.1", "port": address.port(), "baseUrl": "/lidarr",

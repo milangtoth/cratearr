@@ -10,6 +10,7 @@ use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
 use crate::{
     downloads::Downloads,
+    fallback,
     resolve::{Wanted, same_album},
 };
 
@@ -275,6 +276,8 @@ pub async fn set_mbid(conn: &mut SqliteConnection, id: i64, mbid: &str) -> sqlx:
         "UPDATE media SET artist_id = ?1 WHERE artist_id = ?2",
         "UPDATE media_request SET media_id = ?1 WHERE media_id = ?2",
         "UPDATE OR IGNORE request_album SET media_id = ?1 WHERE media_id = ?2",
+        "UPDATE OR IGNORE download_job SET album_media_id = ?1 WHERE album_media_id = ?2",
+        "UPDATE fulfillment_attempt SET album_media_id = ?1 WHERE album_media_id = ?2",
         "DELETE FROM media WHERE id = ?2 AND id <> ?1",
     ] {
         sqlx::query(sql)
@@ -316,6 +319,8 @@ pub async fn update_statuses(conn: &mut SqliteConnection) -> sqlx::Result<()> {
 /// What a page shows of an artist or album.
 #[derive(Debug, Clone, Copy)]
 pub struct Found {
+    /// The row of the music, if there is one
+    pub id: Option<i64>,
     pub status: i64,
     pub server_id: Option<i64>,
     pub lidarr_id: Option<i64>,
@@ -405,8 +410,8 @@ async fn status(
     ids: &Ids,
     item: &Value,
 ) -> sqlx::Result<Found> {
-    let own: Option<Found> = sqlx::query_as::<_, (i64, Option<i64>, Option<i64>)>(
-        "SELECT status, server_id, lidarr_id FROM media
+    let own: Option<Found> = sqlx::query_as::<_, (i64, i64, Option<i64>, Option<i64>)>(
+        "SELECT id, status, server_id, lidarr_id FROM media
          WHERE media_type = ? AND (mbid = ? OR deezer_id = ? OR apple_id = ?)
          ORDER BY status DESC LIMIT 1",
     )
@@ -416,7 +421,8 @@ async fn status(
     .bind(ids.apple)
     .fetch_optional(db)
     .await?
-    .map(|(status, server_id, lidarr_id)| Found {
+    .map(|(id, status, server_id, lidarr_id)| Found {
+        id: Some(id),
         status,
         server_id,
         lidarr_id,
@@ -424,6 +430,7 @@ async fn status(
     let unknown = MediaStatus::Unknown as i64;
     // Not requested or in the library, but Lidarr may be downloading it
     let none = Found {
+        id: own.and_then(|own| own.id),
         status: unknown,
         server_id: own.and_then(|own| own.server_id),
         lidarr_id: own.and_then(|own| own.lidarr_id),
@@ -447,6 +454,7 @@ async fn status(
     );
     if let Some(twin) = library_twin(db, library, &artist, artist_text, wanted).await? {
         return Ok(Found {
+            id: Some(twin.id),
             status: twin.status,
             server_id: twin.server_id,
             lidarr_id: twin.lidarr_id,
@@ -503,6 +511,11 @@ impl<'a> Viewer<'a> {
         let found = status(self.db, &mut self.library, kind, &own, item).await?;
         item["status"] = json!(found.status);
         item["download"] = self.download(kind, found);
+        if kind == MediaType::Album
+            && let Some(id) = found.id
+        {
+            item["lossy"] = fallback::lossy_of(self.db, id).await;
+        }
         Ok(())
     }
 
@@ -520,6 +533,7 @@ impl<'a> Viewer<'a> {
     /// Adds `download` to a media row's view, as `to_view` made it.
     pub fn add_download(&self, kind: MediaType, media: &Media, view: &mut Value) {
         let found = Found {
+            id: Some(media.id),
             status: media.status,
             server_id: media.server_id,
             lidarr_id: media.lidarr_id,

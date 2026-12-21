@@ -272,6 +272,68 @@ pub struct NewArtist {
     pub root_folder_path: String,
 }
 
+/// A command that Lidarr runs in the background. `status` is `queued`,
+/// `started`, `completed`, `failed`, `aborted`, `cancelled` or `orphaned`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Command {
+    pub id: i64,
+    pub status: String,
+    pub message: Option<String>,
+}
+
+impl Command {
+    pub fn is_finished(&self) -> bool {
+        !matches!(self.status.as_str(), "queued" | "started" | "")
+    }
+
+    pub fn is_completed(&self) -> bool {
+        self.status == "completed"
+    }
+}
+
+/// A file that Lidarr has for an album.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct TrackFile {
+    pub id: i64,
+    pub album_id: i64,
+    pub path: String,
+}
+
+/// A track of an album, as Lidarr lists it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AlbumTrack {
+    pub id: i64,
+    pub title: String,
+    /// Can be `A1` on vinyl
+    pub track_number: String,
+    pub absolute_track_number: i64,
+    pub medium_number: i64,
+    pub has_file: bool,
+    /// 0 when there is no file
+    pub track_file_id: i64,
+}
+
+/// A file that Lidarr found in a folder, and what it thinks it is.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ManualItem {
+    pub id: i64,
+    pub path: String,
+    pub album_release_id: i64,
+    pub quality: Value,
+    pub rejections: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+#[derive(Default)]
+struct HistoryPage {
+    total_records: u64,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Link {
@@ -524,6 +586,69 @@ impl Lidarr {
         Ok(())
     }
 
+    // Importing -------------------------------------------------------------
+
+    /// Starts the scan of a folder that Lidarr sees under this path. It
+    /// answers at once and imports later: ask `command` until it is finished.
+    pub async fn scan_downloaded(&self, path: &str) -> Result<Command, Error> {
+        let body = json!({"name": "DownloadedAlbumsScan", "path": path, "importMode": "move"});
+        self.write(Method::POST, "command", &body).await
+    }
+
+    pub async fn command(&self, id: i64) -> Result<Command, Error> {
+        self.get(&format!("command/{id}")).await
+    }
+
+    pub async fn track_files(&self, album_id: i64) -> Result<Vec<TrackFile>, Error> {
+        self.query("trackfile", &[("albumId", &album_id.to_string())])
+            .await
+    }
+
+    pub async fn album_tracks(&self, album_id: i64) -> Result<Vec<AlbumTrack>, Error> {
+        self.query("track", &[("albumId", &album_id.to_string())])
+            .await
+    }
+
+    /// What Lidarr makes of the files in a folder.
+    pub async fn manual_items(
+        &self,
+        folder: &str,
+        artist_id: i64,
+    ) -> Result<Vec<ManualItem>, Error> {
+        let query = [
+            ("folder", folder),
+            ("artistId", &artist_id.to_string()),
+            ("filterExistingFiles", "false"),
+            ("replaceExistingFiles", "false"),
+        ];
+        self.big("manualimport", &query).await
+    }
+
+    /// Tells Lidarr which album and tracks the files are. `items` follow
+    /// `ManualImportUpdateResource`.
+    pub async fn update_manual(&self, items: &Value) -> Result<(), Error> {
+        let _: Value = self.write(Method::POST, "manualimport", items).await?;
+        Ok(())
+    }
+
+    /// Imports files that were matched by hand. `files` follow `ManualImportFile`.
+    pub async fn import_manual(&self, files: &[Value]) -> Result<Command, Error> {
+        let body = json!({"name": "ManualImport", "importMode": "move", "files": files});
+        self.write(Method::POST, "command", &body).await
+    }
+
+    /// How often Lidarr grabbed a release for the album.
+    pub async fn grabs(&self, album_id: i64) -> Result<u64, Error> {
+        let query = [
+            ("page", "1"),
+            ("pageSize", "1"),
+            ("albumId", &album_id.to_string()),
+            ("eventType", "1"),
+        ];
+        let page: HistoryPage = self.query("history", &query).await?;
+        Ok(page.total_records)
+    }
+
     /// Returns the existing tag if there is one.
     pub async fn create_tag(&self, label: &str) -> Result<Tag, Error> {
         self.write(Method::POST, "tag", &json!({"label": label}))
@@ -584,6 +709,125 @@ mod tests {
                 .await;
             let error = lidarr(&server, "").await.system_status().await.unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_import_methods_send_what_lidarr_expects() {
+        use wiremock::matchers::{body_json, method, query_param};
+        let server = MockServer::start().await;
+        let scan =
+            json!({"name": "DownloadedAlbumsScan", "path": "/staging/7", "importMode": "move"});
+        Mock::given(method("POST"))
+            .and(path("/api/v1/command"))
+            .and(body_json(scan))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(json!({"id": 5, "status": "queued"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        let manual = json!({"name": "ManualImport", "importMode": "move",
+                            "files": [{"path": "/staging/7/a.opus", "trackIds": [3]}]});
+        Mock::given(method("POST"))
+            .and(path("/api/v1/command"))
+            .and(body_json(manual))
+            .respond_with(
+                ResponseTemplate::new(201).set_body_json(json!({"id": 6, "status": "queued"})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v1/command/5"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(json!({"id": 5, "status": "completed", "message": "done"})),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v1/trackfile"))
+            .and(query_param("albumId", "9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(
+                json!([{"id": 11, "albumId": 9, "path": "/music/a.flac", "size": 1}]),
+            ))
+            .mount(&server)
+            .await;
+        let tracks = json!([
+            {"id": 3, "title": "A", "trackNumber": "A1", "absoluteTrackNumber": 1,
+             "mediumNumber": 1, "hasFile": true, "trackFileId": 11},
+            {"id": 4, "title": "B", "trackNumber": "2", "absoluteTrackNumber": 2, "mediumNumber": 1}
+        ]);
+        Mock::given(path("/api/v1/track"))
+            .and(query_param("albumId", "9"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(tracks))
+            .mount(&server)
+            .await;
+        let items = json!([{"id": 1, "path": "/staging/7/a.opus", "albumReleaseId": 4,
+                            "quality": {"quality": {"id": 19}}, "rejections": [{"reason": "x"}]}]);
+        Mock::given(method("GET"))
+            .and(path("/api/v1/manualimport"))
+            .and(query_param("folder", "/staging/7"))
+            .and(query_param("artistId", "2"))
+            .and(query_param("filterExistingFiles", "false"))
+            .and(query_param("replaceExistingFiles", "false"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(items))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/manualimport"))
+            .and(body_json(json!([{"id": 1}])))
+            .respond_with(ResponseTemplate::new(202).set_body_json(json!([])))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(path("/api/v1/history"))
+            .and(query_param("albumId", "9"))
+            .and(query_param("eventType", "1"))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(json!({"totalRecords": 2, "records": []})),
+            )
+            .mount(&server)
+            .await;
+
+        let client = lidarr(&server, "").await;
+        let command = client.scan_downloaded("/staging/7").await.unwrap();
+        assert_eq!(command.id, 5);
+        assert!(!command.is_finished());
+        let done = client.command(5).await.unwrap();
+        assert!(done.is_finished() && done.is_completed());
+        let files = client.track_files(9).await.unwrap();
+        assert_eq!((files[0].id, files[0].path.as_str()), (11, "/music/a.flac"));
+        let tracks = client.album_tracks(9).await.unwrap();
+        assert_eq!(tracks[0].track_number, "A1");
+        assert!(tracks[0].has_file && tracks[0].track_file_id == 11);
+        assert!(!tracks[1].has_file && tracks[1].track_file_id == 0);
+        let found = client.manual_items("/staging/7", 2).await.unwrap();
+        assert_eq!(
+            (found[0].album_release_id, found[0].rejections.len()),
+            (4, 1)
+        );
+        client.update_manual(&json!([{"id": 1}])).await.unwrap();
+        let file = json!({"path": "/staging/7/a.opus", "trackIds": [3]});
+        assert_eq!(client.import_manual(&[file]).await.unwrap().id, 6);
+        assert_eq!(client.grabs(9).await.unwrap(), 2);
+    }
+
+    #[test]
+    fn a_command_is_finished_unless_it_is_waiting_or_running() {
+        for status in ["queued", "started", ""] {
+            let command = Command {
+                status: status.into(),
+                ..Command::default()
+            };
+            assert!(!command.is_finished(), "{status}");
+        }
+        for status in ["completed", "failed", "aborted", "cancelled", "orphaned"] {
+            let command = Command {
+                status: status.into(),
+                ..Command::default()
+            };
+            assert!(command.is_finished(), "{status}");
+            assert_eq!(command.is_completed(), status == "completed");
         }
     }
 

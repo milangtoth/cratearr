@@ -7,6 +7,7 @@ mod config;
 mod db;
 mod downloads;
 mod error;
+mod fallback;
 mod images;
 mod jobs;
 mod media;
@@ -54,6 +55,8 @@ pub struct AppState {
     pub wake: Arc<jobs::Wake>,
     pub downloads: Arc<downloads::Downloads>,
     pub schedule: Arc<schedule::Schedule>,
+    pub fallback: Arc<fallback::Runtime>,
+    pub data_dir: PathBuf,
     pub image_dir: PathBuf,
     pub limiter: Arc<Limiter>,
     pub oidc: Arc<PendingLogins>,
@@ -70,6 +73,11 @@ impl AppState {
             wake: Arc::default(),
             downloads: Arc::default(),
             schedule: Arc::default(),
+            fallback: Arc::new(fallback::Runtime::new(
+                cfg.fallback.clone(),
+                cfg.data_dir.clone(),
+            )),
+            data_dir: cfg.data_dir.clone(),
             image_dir: cfg.data_dir.join("cache/images"),
             settings,
             db,
@@ -171,8 +179,10 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let shutdown = shutdown_signal()?;
     let state = AppState::new(&cfg, Providers::default()).await?;
     let db = state.db.clone();
+    fallback::startup(&state).await;
     let background = [
         tokio::spawn(schedule::run(state.clone())),
+        tokio::spawn(fallback::work(state.clone())),
         tokio::spawn(jobs::work(state.clone(), jobs::Kind::Send)),
         tokio::spawn(jobs::work(state.clone(), jobs::Kind::Push)),
     ];

@@ -17,6 +17,9 @@ const messages = defineMessages('components.StatusBadge', {
   queued: 'Queued',
   downloading: 'Downloading {progress}',
   importing: 'Importing',
+  matching: 'Finding sources',
+  review: 'Needs review',
+  tagging: 'Tagging',
   warning: 'Download problem',
   timeLeft: '{time} left',
   moreDownloads: '+{count}',
@@ -51,7 +54,9 @@ export const DownloadBar = ({ download }: { download: Download }) => {
     >
       <div
         className={`h-full ${
-          download.state === 'warning' ? 'bg-yellow-500' : 'bg-indigo-500'
+          download.state === 'warning' || download.state === 'review'
+            ? 'bg-yellow-500'
+            : 'bg-indigo-500'
         }`}
         style={{ width: `${percent}%` }}
       />
@@ -66,6 +71,9 @@ export const useDownloadText = () => {
     const base = {
       queued: intl.formatMessage(messages.queued),
       importing: intl.formatMessage(messages.importing),
+      matching: intl.formatMessage(messages.matching),
+      review: intl.formatMessage(messages.review),
+      tagging: intl.formatMessage(messages.tagging),
       warning: intl.formatMessage(messages.warning),
       downloading: intl.formatMessage(messages.downloading, {
         progress: intl.formatNumber(download.progress, { style: 'percent' }),
@@ -84,7 +92,13 @@ export const DownloadBadge = ({ download }: { download: Download }) => {
   const text = useDownloadText()(download);
   const isWarning = download.state === 'warning';
   const badge = (
-    <Badge badgeType={isWarning ? 'warning' : 'primary'}>{text}</Badge>
+    <Badge
+      badgeType={
+        isWarning || download.state === 'review' ? 'warning' : 'primary'
+      }
+    >
+      {text}
+    </Badge>
   );
   if (!isWarning || !download.message) return badge;
   // Focusable, so the message is not for the mouse only

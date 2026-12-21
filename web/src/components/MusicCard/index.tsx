@@ -3,9 +3,15 @@
 
 import CachedImage from '@app/components/Common/CachedImage';
 import StatusBadgeMini from '@app/components/Common/StatusBadgeMini';
+import LossyBadge from '@app/components/Fallback/LossyBadge';
 import { DownloadBar, useDownloadText } from '@app/components/StatusBadge';
 import globalMessages from '@app/i18n/globalMessages';
-import type { AlbumSummary, ArtistSummary, Download } from '@app/types/music';
+import type {
+  AlbumSummary,
+  ArtistSummary,
+  Download,
+  Lossy,
+} from '@app/types/music';
 import defineMessages from '@app/utils/defineMessages';
 import { MusicalNoteIcon, UserIcon } from '@heroicons/react/24/solid';
 import { MediaStatus } from '@server/constants/media';
@@ -33,6 +39,7 @@ interface CardProps {
   image: string | null;
   status?: MediaStatus;
   download?: Download | null;
+  lossy?: Lossy | null;
   round?: boolean;
   /** Fill the grid cell instead of using a slider's fixed width. */
   canExpand?: boolean;
@@ -45,6 +52,7 @@ const Card = ({
   image,
   status,
   download,
+  lossy,
   round = false,
   canExpand = false,
 }: CardProps) => {
@@ -86,6 +94,11 @@ const Card = ({
       {status !== undefined && status !== MediaStatus.UNKNOWN && (
         <div className="absolute right-3 top-3">
           <StatusBadgeMini status={status} inProgress={!!download} />
+        </div>
+      )}
+      {lossy && (
+        <div className="absolute left-3 top-3">
+          <LossyBadge lossy={lossy} focusable={false} />
         </div>
       )}
       <div className={`px-1 pt-2 ${round ? 'text-center' : ''}`}>
@@ -142,6 +155,7 @@ export const AlbumCard = ({
     image={album.image}
     status={album.status}
     download={album.download}
+    lossy={album.lossy}
     canExpand={canExpand}
   />
 );

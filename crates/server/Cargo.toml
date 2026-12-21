@@ -19,10 +19,12 @@ embed-web = ["dep:rust-embed", "dep:mime_guess"]
 
 [dependencies]
 cratearr-core = { workspace = true }
+cratearr-fallback = { workspace = true }
 cratearr-lidarr = { workspace = true }
 cratearr-metadata = { workspace = true }
 axum = { workspace = true }
 tokio = { workspace = true }
+
 tower-http = { workspace = true }
 sqlx = { workspace = true }
 serde = { workspace = true }
@@ -46,6 +48,7 @@ openidconnect = { version = "4", default-features = false }
 
 [dev-dependencies]
 wiremock = { workspace = true }
+lofty = { workspace = true }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 http-body-util = "0.1"

@@ -11,6 +11,7 @@ rust-version = "1.94"
 
 [workspace.dependencies]
 cratearr-core = { path = "crates/core" }
+cratearr-fallback = { path = "crates/fallback" }
 cratearr-lidarr = { path = "crates/lidarr" }
 cratearr-metadata = { path = "crates/metadata" }
 
@@ -30,6 +31,11 @@ thiserror = "2"
 getrandom = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "http2"] }
 wiremock = "0.6"
+lofty = "0.26"
+tokio-util = { version = "0.7", default-features = false }
+rustix = { version = "1", default-features = false, features = ["std", "process"] }
+url = "2"
+unicode-normalization = "0.1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

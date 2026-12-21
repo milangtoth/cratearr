@@ -3,8 +3,9 @@
 
 import CachedImage from '@app/components/Common/CachedImage';
 import PageTitle from '@app/components/Common/PageTitle';
+import LossyBadge from '@app/components/Fallback/LossyBadge';
 import StatusBadge, { DownloadBar } from '@app/components/StatusBadge';
-import type { Download } from '@app/types/music';
+import type { Download, Lossy } from '@app/types/music';
 import { MusicalNoteIcon, UserIcon } from '@heroicons/react/24/solid';
 import { MediaStatus } from '@server/constants/media';
 import { Fragment, type ReactNode } from 'react';
@@ -22,6 +23,7 @@ interface MediaHeaderProps {
   attributes: ReactNode[];
   status?: MediaStatus;
   download?: Download | null;
+  lossy?: Lossy | null;
   /** Buttons */
   actions?: ReactNode;
   /** The rest of the page */
@@ -40,6 +42,7 @@ const MediaHeader = ({
   attributes,
   status,
   download,
+  lossy,
   actions,
   children,
 }: MediaHeaderProps) => {
@@ -88,7 +91,10 @@ const MediaHeader = ({
         <div className="media-title">
           {status !== undefined && status !== MediaStatus.UNKNOWN && (
             <div className="media-status">
-              <StatusBadge status={status} download={download} />
+              <span className="inline-flex flex-wrap items-center gap-2">
+                <StatusBadge status={status} download={download} />
+                <LossyBadge lossy={lossy} />
+              </span>
               {download && (
                 <div className="mt-2 w-40">
                   <DownloadBar download={download} />

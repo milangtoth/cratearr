@@ -53,6 +53,8 @@ export interface PublicSettingsResponse {
     youtubeUrl: string;
     versionCheck: boolean;
     plexClientIdentifier: string;
+    /** The fallback is on and available. */
+    fallbackEnabled: boolean;
 }
 export interface CacheItem {
     id: string;

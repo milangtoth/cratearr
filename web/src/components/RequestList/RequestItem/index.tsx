@@ -6,15 +6,20 @@ import Badge from '@app/components/Common/Badge';
 import Button from '@app/components/Common/Button';
 import CachedImage from '@app/components/Common/CachedImage';
 import ConfirmButton from '@app/components/Common/ConfirmButton';
+import LossyBadge from '@app/components/Fallback/LossyBadge';
+import StateBadge from '@app/components/Fallback/StateBadge';
+import FallbackConfirm from '@app/components/RequestList/FallbackConfirm';
 import MappingModal from '@app/components/RequestList/MappingModal';
 import RequestModal from '@app/components/RequestModal';
 import { RequestStatusBadge } from '@app/components/StatusBadge';
 import useRequestActions from '@app/hooks/useRequestActions';
+import useSettings from '@app/hooks/useSettings';
 import { Permission, useUser, type User } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
-import type { MusicRequest } from '@app/types/request';
+import type { MusicRequest, RequestMedia } from '@app/types/request';
 import defineMessages from '@app/utils/defineMessages';
 import {
+  ArrowDownTrayIcon,
   ArrowPathIcon,
   CheckIcon,
   LinkIcon,
@@ -39,6 +44,9 @@ const messages = defineMessages('components.RequestList.RequestItem', {
   deleterequest: 'Delete Request',
   cancelRequest: 'Cancel Request',
   choosematch: 'Choose Match',
+  fallbackFetch: 'Fetch via Fallback',
+  fallbackFetchLabel: 'Fetch {album} via fallback',
+  fallbackReview: 'Review the match',
 });
 
 const SHOWN_ALBUMS = 4;
@@ -61,6 +69,11 @@ export const RequestedMusic = ({ request }: { request: MusicRequest }) => {
       {request.albums.slice(0, SHOWN_ALBUMS).map((album) => (
         <span key={album.id} className="mr-2">
           <Badge href={`/album/${album.musicId}`}>{album.title}</Badge>
+          {album.lossy && (
+            <span className="ml-1">
+              <LossyBadge lossy={album.lossy} />
+            </span>
+          )}
         </span>
       ))}
       {more > 0 && (
@@ -118,12 +131,21 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
   const intl = useIntl();
   const { user, hasPermission } = useUser();
   const [openModal, setOpenModal] = useState<'edit' | 'mapping' | null>(null);
+  const [fetching, setFetching] = useState<RequestMedia | null>(null);
+  const { currentSettings } = useSettings();
+  const fallbackOn = currentSettings.fallbackEnabled;
   const { running, run } = useRequestActions(request, revalidateList);
 
   const isManager = hasPermission(Permission.MANAGE_REQUESTS);
   const isOwn = request.requestedBy.id === user?.id;
   const isPending = request.status === MediaRequestStatus.PENDING;
   const { artist, fulfillmentState } = request;
+  const fetchable = fallbackOn
+    ? request.albums.filter((album) => album.canFallback)
+    : [];
+  const withJob = fallbackOn
+    ? request.albums.filter((album) => album.fallbackJob)
+    : [];
   const image = request.albums[0]?.image ?? artist.image;
   const href = `/artist/${artist.musicId}`;
   const close = () => {
@@ -148,6 +170,14 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
           request={request}
           onChange={revalidateList}
           onClose={close}
+        />
+      )}
+      {fetching && (
+        <FallbackConfirm
+          request={request}
+          album={fetching}
+          onClose={() => setFetching(null)}
+          onDone={revalidateList}
         />
       )}
       <div className="relative flex w-full flex-col justify-between overflow-hidden rounded-xl bg-gray-800 py-2 text-gray-400 shadow-md ring-1 ring-gray-700 xl:min-h-28 xl:flex-row">
@@ -213,6 +243,27 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
                 {request.fulfillmentError}
               </p>
             )}
+            {withJob.map(({ id, title, fallbackJob }) => (
+              <div key={id} className="min-w-0 text-sm">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <StateBadge state={fallbackJob!.state} />
+                  <span className="truncate">{title}</span>
+                  {fallbackJob!.state === 'review' && isManager && (
+                    <Link
+                      href="/fallback?filter=review"
+                      className="text-indigo-300 hover:underline"
+                    >
+                      {intl.formatMessage(messages.fallbackReview)}
+                    </Link>
+                  )}
+                </div>
+                {fallbackJob!.error && (
+                  <p className="whitespace-normal break-words text-red-400">
+                    {fallbackJob!.error}
+                  </p>
+                )}
+              </div>
+            ))}
           </div>
         </div>
         <div className="mt-4 flex w-full flex-col justify-center space-y-2 pl-4 pr-4 xl:mt-0 xl:w-96 xl:items-end xl:pl-0">
@@ -241,6 +292,26 @@ const RequestItem = ({ request, revalidateList }: RequestItemProps) => {
                 <span>{intl.formatMessage(globalMessages.retry)}</span>
               </Button>
             )}
+          {fetchable.map((album) => (
+            <div key={album.id} className="flex w-full items-center gap-2">
+              {fetchable.length > 1 && (
+                <span className="min-w-0 flex-1 truncate text-sm">
+                  {album.title}
+                </span>
+              )}
+              <Button
+                className={fetchable.length > 1 ? 'flex-shrink-0' : 'w-full'}
+                buttonType="primary"
+                aria-label={intl.formatMessage(messages.fallbackFetchLabel, {
+                  album: album.title,
+                })}
+                onClick={() => setFetching(album)}
+              >
+                <ArrowDownTrayIcon />
+                <span>{intl.formatMessage(messages.fallbackFetch)}</span>
+              </Button>
+            </div>
+          ))}
           {isManager && isPending && (
             <div className="flex w-full flex-row space-x-2">
               <Button

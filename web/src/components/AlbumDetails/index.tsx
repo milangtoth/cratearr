@@ -157,6 +157,7 @@ const AlbumDetails = () => {
       blurBackdrop
       status={data.status}
       download={data.download}
+      lossy={data.lossy}
       actions={
         isOpen(data) && <RequestButton artist={data.artist} album={data} />
       }

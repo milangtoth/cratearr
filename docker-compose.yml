@@ -14,8 +14,13 @@ services:
       - 127.0.0.1:5055:5055
     volumes:
       - ./data:/data # must be writable by 568:568
-      # The yt-dlp fallback (M5) also needs a folder that Lidarr sees at the same path:
+      # The yt-dlp fallback needs a staging folder that Lidarr sees too. Set
+      # CRATEARR_FALLBACK_STAGING_DIR in .env to this path, and the fallback's
+      # "Lidarr's path" setting if Lidarr sees it under another path.
       # - /mnt/music/cratearr-staging:/mnt/music/cratearr-staging
+      # Music that Lidarr can't take goes here (CRATEARR_FALLBACK_LIBRARY_DIR):
+      # - /mnt/music/cratearr-library:/mnt/music/cratearr-library
+      # Optional cookies for YouTube, read-only. Place cookies.txt in ./data instead.
     read_only: true
     tmpfs:
       - /tmp

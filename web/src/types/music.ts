@@ -4,12 +4,26 @@ import type { MediaStatus } from '@server/constants/media';
 
 export type MusicSource = 'lidarr' | 'deezer' | 'apple' | 'lastfm';
 
+/** Music the fallback fetched, which is lossy until Lidarr has better. */
+export interface Lossy {
+  codec: string;
+  bitrateKbps: number | null;
+}
+
 /** Lidarr's queue for one artist or album. `message` only for request managers. */
 export interface Download {
   /** 0 to 1 */
   progress: number;
   timeLeft: string | null;
-  state: 'queued' | 'downloading' | 'importing' | 'warning';
+  state:
+    | 'queued'
+    | 'downloading'
+    | 'importing'
+    | 'warning'
+    // The fallback's own steps
+    | 'matching'
+    | 'review'
+    | 'tagging';
   message: string | null;
 }
 
@@ -36,6 +50,7 @@ export interface AlbumSummary {
   secondaryTypes: string[];
   status?: MediaStatus;
   download?: Download | null;
+  lossy?: Lossy | null;
 }
 
 export interface Artist extends ArtistSummary {

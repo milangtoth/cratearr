@@ -169,24 +169,28 @@ step can be repeated, so a restart simply runs it again:
    that it worked. Lidarr ignores monitored albums of an unmonitored artist.
 6. Search, unless `prevent_search` is on or only future albums were requested.
 
-The yt-dlp fallback (M5) becomes the second way to fulfill a request. A common trait
-comes when there are two.
+**The yt-dlp fallback** (M5) is the second way to fulfill a request. Matching,
+downloading and tagging are in `crates/fallback` (no database, no server types:
+`Fallback::find`, `download`, `tag`, `track_path`); the queue and the hand-off are in
+`server/src/fallback/`:
 
-- **`YtDlpFulfiller`**: match (02 §5.2) → download queue → tag → place/hand-off.
-  Unlike Lidarr, it produces files itself, so `poll` reports real progress.
-- **Escalation engine** (`server::fulfillment::escalate`), run by the
-  `fulfillment-tick` job every 5 minutes and on webhook events:
+- `worker.rs`: one loop, one album at a time. A job is a row of `download_job` and
+  goes `matching → (review →) queued → downloading → tagging → importing → done`, or
+  `failed` / `cancelled`. Every step can be repeated, so a restart starts a job again
+  from its state: files that are already finished are found by markers in
+  `.partial`, and `importing` asks Lidarr (`/trackfile`, the last command) first.
+  Jobs hold no transaction while a download runs.
+- `handoff.rs`: DownloadedAlbumsScan, then manual import, or the library folder
+  (`standalone`). It never imports a track that has a file in Lidarr (02 §5.5).
+- `tick.rs`: the job `fulfillment-tick` (every 5 minutes) that starts the three
+  automatic triggers. `api.rs`: the endpoints; `view.rs`: job, lossy and download views.
+- Health (`yt-dlp`, `deno`, `ffmpeg`, the folders) is checked when the feature is
+  switched on, at startup and daily, never while it is off. Unavailable means no job runs.
+- The lossy badge: at hand-off the trackfile ids Lidarr gave our files are stored; the
+  badge clears after a sync when none of them is left.
 
-  | Current state | Condition | Action |
-  |---|---|---|
-  | `needs_mapping` | age ≥ `fallback.after_unmapped_hours` and trigger (a) on | → `fallback_queued` |
-  | `retrying` (Lidarr unreachable / metadata unavailable) | age ≥ `after_unreachable_hours` and trigger (b) on | → `fallback_queued` |
-  | `sent` | album monitored ≥ `after_not_grabbed_days`, no Grab in history, still in wanted/missing, trigger (c) on | → `fallback_queued` (Lidarr keeps monitoring, so a later Grab upgrades it) |
-  | any | user with `REQUEST_FALLBACK` clicks "Fetch via fallback" (d) | → `fallback_queued` |
-  | `fallback_done` + MBID later resolved + placement standalone | — | offer "Import into Lidarr" |
-
-  Fallback never cancels the Lidarr path. Both can be active, and a Lidarr
-  import supersedes fallback files (the badge is cleared).
+Fallback never cancels the Lidarr path. Both can be active, and a Lidarr import that
+replaces the fallback files clears the badge.
 
 **Persisted job queue** (`server/src/jobs.rs`). Seerr's fire-and-forget `.then()` is
 replaced by a `job` table (see 04). One loop per kind (`send`, `push`) runs its due
@@ -319,7 +323,7 @@ job kind, so slow agents never block request handling and failures retry.
 can come from environment variables. A variable that is set overrides the stored
 value and locks its field in the UI. Everything else is edited in the UI and
 stored in the `settings` table as one JSON document per section (`main`,
-`login`, `lidarr` and `internal` so far). Values from the environment are never stored.
+`login`, `lidarr`, `fallback` and `internal` so far). Values from the environment are never stored.
 The settings API returns connection secrets as "set" or "not set", never their
 value. Secrets typed into the UI are in the database, so also in its backups.
 
@@ -333,6 +337,8 @@ value. Secrets typed into the UI are in the database, so also in its backups.
 | `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | — | M1 |
 | `TRUST_PROXY` | off | M1 |
 | `NTFY_URL`, `NTFY_TOKEN` | — | M3 |
+| `FALLBACK_STAGING_DIR`, `FALLBACK_LIBRARY_DIR` (mounts, so not in the UI) | — | M5 |
+| `YT_DLP`, `DENO`, `FFMPEG` (program paths; otherwise `PATH`) | names on `PATH` | M5 |
 
 The environment configures the default Lidarr instance. A secondary one is added in the UI.
 
@@ -344,8 +350,10 @@ optional `cookies.txt` for yt-dlp. Logs go to stdout; M8 adds a rotating copy
 in `/data/logs` for the Logs page.
 
 **The one exception to "everything in `/data`"** is the yt-dlp fallback (M5).
-Lidarr has to import those files, so the staging folder must be a mount that both
-containers see, ideally at the same path. With the fallback off, nothing else is needed.
+Lidarr has to import those files, so the staging folder (`CRATEARR_FALLBACK_STAGING_DIR`)
+must be a mount that both containers see, ideally at the same path (otherwise the setting
+*Staging folder in Lidarr* maps it), writable by `568:568`. Its `.partial` holds the work.
+The optional library folder is a second mount. With the fallback off, nothing else is needed.
 
 **Upgrades and rollback.** Migrations run at startup and only add. An older image
 ignores migrations it doesn't know, so going back one version works.

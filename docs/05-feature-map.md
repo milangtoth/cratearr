@@ -59,8 +59,8 @@ Reuse column: the Seerr file(s) copied or ported (paths relative to `_reference/
 | Availability sync (removals) | same against Lidarr ✅ M4 (DELETED, can be requested again); media server in M7 | M4/M7 | P `lib/availabilitySync.ts` |
 | Plex/Jellyfin library scans | Plex/Jellyfin/Emby **music** libraries; **Navidrome/Subsonic** (`getArtists`, `getAlbumList2`, `search3`) | M7 | P `lib/scanners/{plex,jellyfin}`, `api/plexapi.ts`, `api/jellyfin.ts` |
 | "Play on Plex/Jellyfin" button | "Open in Plex/Jellyfin/Navidrome" | M7 | C `Common/PlayButton` |
-| Media manage slide-over (remove from *arr, mark available, clear data) | same for Lidarr + fallback files. Not built in M4, moved to M5 | M5 | C `ManageSlideOver`; P `routes/media.ts` |
-| — | **yt-dlp fallback**: matching, review queue, downloads, tagging, Lidarr hand-off, standalone library, "Fallback (lossy)" badge | M5 | new (`crates/fallback`); C `Settings` tab pattern, `Common/Table` |
+| Media manage slide-over (remove from *arr, mark available, clear data) | same for Lidarr + fallback files. Not built in M4 or M5, moved to M8 | M8 | C `ManageSlideOver`; P `routes/media.ts` |
+| — | **yt-dlp fallback** ✅ M5: matching, review queue (Fallback page), downloads, tagging, Lidarr hand-off, standalone library folder, "Lossy" badge. "Import into Lidarr" for standalone music is not built | M5 | new (`crates/fallback`, `server/src/fallback`); C `Settings` tab pattern |
 
 ## Users, auth, settings
 
@@ -78,7 +78,7 @@ Reuse column: the Seerr file(s) copied or ported (paths relative to `_reference/
 | Settings → General | same (app title, URL, region, default permissions, partial requests, hide available) | M1 | C `Settings/SettingsMain` |
 | Settings → Services (Radarr/Sonarr) | **Lidarr** instances (+ test, profiles, metadata profiles, root folders, tags, secondary flag, webhook URL helper) | M1/M3 | C `Settings/SettingsServices.tsx`, `SonarrModal` → `LidarrModal`; P `routes/settings/sonarr.ts` |
 | Settings → Metadata (TMDB/TVDB) | **Metadata providers** (Deezer on, iTunes on, Last.fm key, Discogs token, Wikidata on, MusicBrainz off, Spotify optional) + test buttons | M2 | C `Settings/SettingsMetadata.tsx` |
-| — | **Settings → Fallback** (enable, triggers + thresholds, staging/library dirs, path mapping, cookies, concurrency, health card) | M5 | new, styled like `SettingsNetwork` |
+| — | **Settings → Fallback** ✅ (enable, triggers + thresholds, path in Lidarr, speed limit, health card; folders and programs are environment variables, cookies a file in `/data`; concurrency is fixed) | M5 | new, styled like `SettingsNetwork` |
 | Settings → Plex / Jellyfin | Media server (Plex/Jellyfin/Emby/Navidrome) | M7 | C `SettingsPlex.tsx`, `SettingsJellyfin.tsx` |
 | Settings → Notifications (agents) | same agents (ntfy first) | M3/M8 | C `Settings/Notifications/*`; P `lib/notifications/**` |
 | Settings → Network (proxy, CSRF, trust proxy, DNS cache) | same minus DNS cache | M8 | C `Settings/SettingsNetwork` |

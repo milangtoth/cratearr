@@ -20,9 +20,9 @@ use sqlx::{FromRow, SqliteConnection, SqlitePool};
 
 use crate::{
     AppState,
-    auth::SignedIn,
+    auth::{SignedIn, now},
     error::{ApiError, ApiResult},
-    jobs,
+    fallback, jobs,
     media::{Library, Media, Viewer, set_mbid, twin_of, update_statuses},
     notify::{self, Message},
     resolve::Candidate,
@@ -64,7 +64,7 @@ pub struct Request {
     pub metadata_profile_id: Option<i64>,
     pub root_folder: Option<String>,
     tags: Option<String>,
-    fulfillment_state: String,
+    pub fulfillment_state: String,
     fulfillment_error: Option<String>,
     created_at: String,
     updated_at: String,
@@ -92,7 +92,7 @@ impl Request {
         serde_json::from_str(self.tags.as_deref()?).ok()
     }
 
-    async fn to_view(&self, state: &AppState, viewer: &User) -> ApiResult<Value> {
+    pub async fn to_view(&self, state: &AppState, viewer: &User) -> ApiResult<Value> {
         let db = &state.db;
         let mut conn = db.acquire().await?;
         let artist = Media::find(&mut conn, self.media_id).await?;
@@ -101,14 +101,27 @@ impl Request {
         let lookup = Viewer::new(db, &state.downloads, manages(viewer));
         let mut artist_view = artist.to_view();
         lookup.add_download(MediaType::Artist, &artist, &mut artist_view);
-        let albums: Vec<_> = albums
-            .iter()
-            .map(|album| {
-                let mut view = album.to_view();
-                lookup.add_download(MediaType::Album, album, &mut view);
-                view
-            })
-            .collect();
+        let flags = fallback::album_state(state, viewer, self, &albums).await;
+        let mut views = Vec::new();
+        for album in &albums {
+            let mut view = album.to_view();
+            lookup.add_download(MediaType::Album, album, &mut view);
+            if let Some(download) =
+                fallback::fallback_download(state, album.id, manages(viewer)).await
+            {
+                view["download"] = download;
+            }
+            view["lossy"] = fallback::lossy_of(db, album.id).await;
+            if let Some((can, job)) = flags.get(&album.id) {
+                view["canFallback"] = json!(can);
+                view["fallbackJob"] = job.clone();
+            } else {
+                view["canFallback"] = json!(false);
+                view["fallbackJob"] = Value::Null;
+            }
+            views.push(view);
+        }
+        let albums = views;
         let user = async |id: Option<i64>| -> ApiResult<Value> {
             let Some(id) = id else { return Ok(Value::Null) };
             let user = User::find(db, id).await?;
@@ -401,8 +414,9 @@ async fn create(
     let (artist, albums) = save_wish(&mut tx, &wish, None).await?;
     let request: Request = sqlx::query_as(
         "INSERT INTO media_request (media_id, monitor, status, requested_by, modified_by, server_id,
-           quality_profile_id, metadata_profile_id, root_folder, tags, fulfillment_state)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
+           quality_profile_id, metadata_profile_id, root_folder, tags, fulfillment_state,
+           fulfillment_since)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *",
     )
     .bind(artist.id)
     .bind(&wish.monitor)
@@ -415,6 +429,7 @@ async fn create(
     .bind(options.root_folder)
     .bind(options.tags.map(|tags| json!(tags).to_string()))
     .bind(if approved { "queued" } else { "none" })
+    .bind(now())
     .fetch_one(&mut *tx)
     .await?;
     save_albums(&mut tx, request.id, &albums).await?;
@@ -514,8 +529,10 @@ async fn decide(
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     let sql = format!(
         "UPDATE media_request SET status = ?, modified_by = ?, fulfillment_state = ?,
-           fulfillment_error = NULL, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')
-         WHERE id = ? AND ({allowed}) RETURNING *"
+           fulfillment_error = NULL, fulfillment_since = {now},
+           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ')
+         WHERE id = ? AND ({allowed}) RETURNING *",
+        now = now()
     );
     let request: Option<Request> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(status)
@@ -535,6 +552,9 @@ async fn decide(
     }
     update_statuses(&mut tx).await?;
     tx.commit().await?;
+    if status != APPROVED {
+        fallback::cancel_for_request(state, id).await;
+    }
     state.wake.all();
     tracing::info!(request = id, by = actor.id, status, "changed a request");
     Ok(Json(request.to_view(state, actor).await?))
@@ -574,6 +594,8 @@ async fn remove(
     let request = find(&state, id).await?;
     let own = request.requested_by == actor.id && request.status == PENDING;
     require(manages(&actor) || own)?;
+    // Before the request goes: the jobs are found by it
+    fallback::cancel_for_request(&state, id).await;
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query("DELETE FROM media_request WHERE id = ?")
         .bind(id)

@@ -11,6 +11,8 @@ use cratearr_metadata::{ArtistRef, Error as MetadataError, MusicId};
 
 use crate::{
     AppState,
+    auth::now,
+    fallback,
     media::{Media, set_mbid, update_statuses},
     notify::{self, Message},
     requests::Request,
@@ -88,17 +90,40 @@ pub async fn run(state: &AppState, request_id: i64) -> anyhow::Result<Outcome> {
     let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
     // Only if nobody declined or deleted it in the meantime
     let changed = sqlx::query(
-        "UPDATE media_request SET status = ?, fulfillment_state = ?, fulfillment_error = ?
-         WHERE id = ? AND status = ?",
+        "UPDATE media_request SET status = ?1, fulfillment_error = ?3,
+           fulfillment_since = CASE WHEN fulfillment_state <> ?2 THEN ?6 ELSE fulfillment_since END,
+           fulfillment_state = ?2
+         WHERE id = ?4 AND status = ?5",
     )
     .bind(status)
     .bind(fulfillment)
     .bind(&error)
     .bind(request_id)
     .bind(request.status)
+    .bind(now())
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() == 1 {
+        let outcome = match fulfillment {
+            "sent" => "ok",
+            "retrying" => "retryable_error",
+            _ => "error",
+        };
+        let detail = error
+            .as_deref()
+            .or((fulfillment == "needs_mapping").then_some("Needs mapping"));
+        // Once per change: a request that waits for Lidarr is not written every time
+        if request.fulfillment_state != fulfillment {
+            let trigger = if request.fulfillment_state == "retrying" {
+                "retry"
+            } else {
+                "approval"
+            };
+            fallback::record_attempt(
+                &mut tx, request_id, None, None, "lidarr", trigger, outcome, detail,
+            )
+            .await;
+        }
         if fulfillment == "sent" && request.monitor.as_deref() == Some("all") {
             // More albums are monitored now. "Available" was about the ones
             // before, and would complete this request at once.

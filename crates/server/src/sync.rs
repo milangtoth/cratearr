@@ -13,6 +13,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use crate::{
     AppState,
     auth::now,
+    fallback,
     media::{LibraryRow, Media, update_statuses},
     settings::LidarrInstance,
 };
@@ -61,8 +62,12 @@ fn date(text: Option<&str>) -> Option<String> {
 }
 
 /// The new status of a row for what Lidarr says, or `None` to leave it.
-fn new_status(old: i64, files: i64, complete: bool) -> Option<i64> {
+fn new_status(old: i64, files: i64, complete: bool, standalone: bool) -> Option<i64> {
     if old == BLOCKLISTED {
+        return None;
+    }
+    // The fallback put it in our own library folder: Lidarr has nothing to say.
+    if standalone && files == 0 {
         return None;
     }
     if files > 0 {
@@ -72,16 +77,16 @@ fn new_status(old: i64, files: i64, complete: bool) -> Option<i64> {
     matches!(old, AVAILABLE | PARTIAL).then_some(DELETED)
 }
 
-fn album_status(old: i64, stats: Option<&Statistics>) -> Option<i64> {
+fn album_status(old: i64, stats: Option<&Statistics>, standalone: bool) -> Option<i64> {
     let stats = stats.cloned().unwrap_or_default();
-    new_status(old, stats.track_file_count, stats.is_complete())
+    new_status(old, stats.track_file_count, stats.is_complete(), standalone)
 }
 
 /// An artist is available when all monitored albums that are out have files.
 fn artist_status(old: i64, stats: Option<&Statistics>) -> Option<i64> {
     let stats = stats.cloned().unwrap_or_default();
     let complete = stats.track_file_count >= stats.track_count;
-    new_status(old, stats.track_file_count, complete)
+    new_status(old, stats.track_file_count, complete, false)
 }
 
 async fn set_status(conn: &mut SqliteConnection, id: i64, status: i64) -> sqlx::Result<()> {
@@ -110,6 +115,7 @@ async fn apply(
     changes: &mut Changes,
 ) -> sqlx::Result<()> {
     let mut rows: HashMap<i64, i64> = HashMap::new();
+    let standalone = standalone_albums(db).await?;
     for batch in artists.chunks(BATCH) {
         let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
         for artist in batch {
@@ -158,7 +164,8 @@ async fn apply(
                 lidarr_id: album.id,
             };
             let saved = Media::save_library(&mut tx, &row).await?;
-            if let Some(status) = album_status(saved.status, album.statistics.as_ref()) {
+            let alone = standalone.contains(&saved.id);
+            if let Some(status) = album_status(saved.status, album.statistics.as_ref(), alone) {
                 if status == AVAILABLE && saved.status != AVAILABLE {
                     changes.available.push(saved.title.clone());
                 }
@@ -168,6 +175,18 @@ async fn apply(
         tx.commit().await?;
     }
     Ok(())
+}
+
+/// Albums that the fallback put in our own library folder. They are there
+/// without Lidarr, so Lidarr having no files for them means nothing.
+async fn standalone_albums(db: &SqlitePool) -> sqlx::Result<HashSet<i64>> {
+    let ids: Vec<i64> = sqlx::query_scalar(
+        "SELECT DISTINCT album_media_id FROM download_job
+         WHERE state = 'done' AND placement = 'standalone'",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(ids.into_iter().collect())
 }
 
 /// Available rows of this server that Lidarr no longer lists are deleted.
@@ -201,9 +220,10 @@ async fn mark_gone(
         query
     };
     let known = query.fetch_all(db).await?;
+    let standalone = standalone_albums(db).await?;
     let gone: Vec<i64> = known
         .into_iter()
-        .filter(|(_, lidarr_id)| !present.contains(lidarr_id))
+        .filter(|(id, lidarr_id)| !present.contains(lidarr_id) && !standalone.contains(id))
         .map(|(id, _)| id)
         .collect();
     for batch in gone.chunks(BATCH) {
@@ -281,6 +301,7 @@ pub async fn scan(state: &AppState, server: &LidarrInstance) -> anyhow::Result<(
         mark_gone(&state.db, server.id, MediaType::Album, None, &present).await?;
     }
     finish(state, &changes).await?;
+    fallback::clear_upgraded(state, server, None).await;
     sqlx::query("INSERT OR IGNORE INTO sync_cursor (server_id, history_since) VALUES (?, ?)")
         .bind(server.id)
         .bind(started)
@@ -348,6 +369,7 @@ pub async fn sync_artist(
         }
     }
     finish(state, &changes).await?;
+    fallback::clear_upgraded(state, server, Some(artist_id)).await;
     Ok(())
 }
 
@@ -436,11 +458,14 @@ mod tests {
 
     #[test]
     fn decides_statuses() {
-        assert_eq!(new_status(1, 10, true), Some(AVAILABLE));
-        assert_eq!(new_status(5, 3, false), Some(PARTIAL));
-        assert_eq!(new_status(5, 0, false), Some(DELETED));
-        assert_eq!(new_status(3, 0, false), None);
-        assert_eq!(new_status(7, 0, false), None);
-        assert_eq!(new_status(BLOCKLISTED, 4, true), None);
+        assert_eq!(new_status(1, 10, true, false), Some(AVAILABLE));
+        assert_eq!(new_status(5, 3, false, false), Some(PARTIAL));
+        assert_eq!(new_status(5, 0, false, false), Some(DELETED));
+        assert_eq!(new_status(3, 0, false, false), None);
+        assert_eq!(new_status(7, 0, false, false), None);
+        assert_eq!(new_status(BLOCKLISTED, 4, true, false), None);
+        // Standalone music stays, until Lidarr has files of its own
+        assert_eq!(new_status(5, 0, false, true), None);
+        assert_eq!(new_status(5, 3, true, true), Some(AVAILABLE));
     }
 }

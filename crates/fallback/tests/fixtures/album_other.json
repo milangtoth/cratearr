@@ -1,0 +1,39 @@
+{
+ "id": "OLAK5uy_other0000000000000000000000000000",
+ "title": "Album - Alive 2007",
+ "_type": "playlist",
+ "playlist_count": 3,
+ "webpage_url": "https://www.youtube.com/playlist?list=OLAK5uy_other0000000000000000000000000000",
+ "entries": [
+  {
+   "title": "Robot Rock / Oh Yeah",
+   "duration": 470,
+   "channel": "Daft Punk",
+   "uploader": "Daft Punk",
+   "id": "fa5IWHDbftI",
+   "url": "https://music.youtube.com/watch?v=fa5IWHDbftI",
+   "ie_key": "Youtube",
+   "_type": "url"
+  },
+  {
+   "title": "Touch It / Technologic",
+   "duration": 305,
+   "channel": "Daft Punk",
+   "uploader": "Daft Punk",
+   "id": "52fNscjkST4",
+   "url": "https://music.youtube.com/watch?v=52fNscjkST4",
+   "ie_key": "Youtube",
+   "_type": "url"
+  },
+  {
+   "title": "Encore",
+   "duration": 260,
+   "channel": "Daft Punk",
+   "uploader": "Daft Punk",
+   "id": "Smi8vAbm_8o",
+   "url": "https://music.youtube.com/watch?v=Smi8vAbm_8o",
+   "ie_key": "Youtube",
+   "_type": "url"
+  }
+ ]
+}

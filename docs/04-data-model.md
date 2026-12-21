@@ -28,10 +28,12 @@ FulfillmentState     'none'            not approved yet / nothing to do
                      'queued'          send_to_lidarr job pending
                      'retrying'        Lidarr unreachable / metadata unavailable, backoff
                      'sent'            accepted by Lidarr, waiting for grab/import
-                     'fallback_queued' 'fallback_review' 'fallback_downloading'
-                     'fallback_done'   'fallback_failed'
                      'done'            imported / available
-FulfillmentSource    'lidarr' | 'youtube_music' | 'manual'
+FulfillmentSource    'lidarr' | 'youtube_music'   (fulfillment_attempt.source)
+JobState             'matching' 'review' 'queued' 'downloading' 'tagging' 'importing'
+                     'done' 'failed' 'cancelled'  (download_job.state; the request's
+                     fulfillment_state is unchanged by a fallback job)
+JobTrigger           'manual' | 'unmapped' | 'unreachable' | 'notGrabbed'
 Placement            'lidarr' | 'standalone'
 UserType             1 PLEX, 2 LOCAL, 3 JELLYFIN, 4 EMBY, 5 SUBSONIC, 6 OIDC  (= Seerr + 5, 6)
 IssueType            1 AUDIO_QUALITY, 2 WRONG_RELEASE, 3 MISSING_TRACKS, 4 OTHER, 5 TAGS
@@ -157,7 +159,9 @@ CREATE INDEX request_album_media ON request_album(media_id);
 
 -- scheduler and sync (M4) -------------------------------------------------------
 -- Next run times are worked out from the clock, so only the last run is stored.
--- The row 'webhook' holds the time of the last webhook call (last_run_at).
+-- The row 'webhook' holds the time of the last webhook call (last_run_at). The rows
+-- 'fallback' (last success, last error) and 'fallback-pause' (last_run_at = the
+-- unix time the pause ends) belong to the fallback (M5).
 CREATE TABLE job_state (
   id          TEXT PRIMARY KEY,   -- job id, see 03 §8
   last_run_at INTEGER,            -- unix seconds
@@ -171,42 +175,47 @@ CREATE TABLE sync_cursor (
 ) STRICT, WITHOUT ROWID;
 
 -- fulfillment / downloads -------------------------------------------------------
-CREATE TABLE fulfillment_attempt (          -- M5: audit trail per request (and album)
+ALTER TABLE media_request ADD COLUMN fulfillment_since INTEGER;  -- M5: unix s; when the state began, NULL = created_at
+
+CREATE TABLE fulfillment_attempt (          -- M5: every way a request was fulfilled (migration 0006)
   id INTEGER PRIMARY KEY,
   request_id INTEGER NOT NULL REFERENCES media_request(id) ON DELETE CASCADE,
   album_media_id INTEGER REFERENCES media(id) ON DELETE CASCADE,
+  job_id INTEGER,
   source TEXT NOT NULL,                     -- lidarr | youtube_music
   trigger TEXT NOT NULL,                    -- approval | unmapped | unreachable | not_grabbed | manual | retry
   outcome TEXT NOT NULL,                    -- pending | ok | retryable_error | error
   detail TEXT, created_at TEXT NOT NULL
 ) STRICT;
 
-CREATE TABLE download_job (                 -- yt-dlp jobs (one per album)
+CREATE TABLE download_job (                 -- M5: the yt-dlp fallback, one job per album and try
   id INTEGER PRIMARY KEY,
   request_id INTEGER REFERENCES media_request(id) ON DELETE SET NULL,
   album_media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
-  state TEXT NOT NULL,                      -- matching|review|queued|downloading|tagging|importing|done|failed|cancelled
-  source TEXT NOT NULL DEFAULT 'youtube_music',
-  source_url TEXT,                          -- OLAK5uy_ playlist or per-track
-  match_score REAL, match_detail TEXT,      -- JSON candidates + per-track scores
+  state TEXT NOT NULL,                      -- JobState
+  trigger TEXT NOT NULL DEFAULT 'manual',   -- JobTrigger
+  wanted TEXT,                              -- JSON: the provider's track list
+  meta TEXT,                                -- JSON: genre, label, cover address, files placed
+  candidates TEXT,                          -- JSON: what the matching found, with per-track scores
+  chosen INTEGER,                           -- index in candidates
+  match_score REAL,
   codec TEXT, bitrate_kbps INTEGER,
   placement TEXT,                           -- lidarr | standalone
-  output_path TEXT,
-  progress REAL NOT NULL DEFAULT 0, tracks_total INTEGER, tracks_done INTEGER NOT NULL DEFAULT 0,
-  attempts INTEGER NOT NULL DEFAULT 0, last_error TEXT,
+  progress REAL NOT NULL DEFAULT 0, tracks_total INTEGER NOT NULL DEFAULT 0,
+  tracks_done INTEGER NOT NULL DEFAULT 0, last_error TEXT,
   reviewed_by INTEGER REFERENCES user(id) ON DELETE SET NULL,
+  trackfiles_before TEXT,                   -- JSON ids: Lidarr's track files before the hand-off
+  trackfile_ids TEXT,                       -- JSON ids: the ones Lidarr made of our files
+  lossy INTEGER NOT NULL DEFAULT 0,         -- the badge; 0 once none of trackfile_ids is left
+  import_command INTEGER,                   -- the last command given to Lidarr, asked first after a restart
+  retry_at INTEGER, attempts INTEGER NOT NULL DEFAULT 0,   -- Lidarr did not answer
   created_at TEXT NOT NULL, updated_at TEXT NOT NULL
 ) STRICT;
 CREATE INDEX download_job_state ON download_job(state);
-
-CREATE TABLE download_track (
-  id INTEGER PRIMARY KEY,
-  job_id INTEGER NOT NULL REFERENCES download_job(id) ON DELETE CASCADE,
-  disc INTEGER NOT NULL DEFAULT 1, position INTEGER NOT NULL,
-  title TEXT NOT NULL, isrc TEXT, duration_s INTEGER,
-  source_url TEXT, source_duration_s INTEGER, score REAL,
-  state TEXT NOT NULL, file_path TEXT, codec TEXT, bitrate_kbps INTEGER
-) STRICT;
+CREATE INDEX download_job_album ON download_job(album_media_id);
+CREATE UNIQUE INDEX download_job_active ON download_job(album_media_id)
+  WHERE state IN ('matching','review','queued','downloading','tagging','importing');
+-- There is no download_track table: the tracks are JSON in download_job.
 
 -- generic persisted job queue (03 §7) -------------------------------------------
 CREATE TABLE job (
@@ -319,4 +328,4 @@ CREATE INDEX provider_cache_age ON provider_cache(fetched_at);
 | tmdbId / tvdbId / imdbId | deezer_id / apple_id / discogs_id (+ mbid nullable) |
 | Session (express-session JSON) | session (typed columns) |
 | settings.json | settings table |
-| (none) | mbid_mapping, fulfillment_attempt, download_job, download_track, job, job_state, sync_cursor, provider_cache |
+| (none) | mbid_mapping, fulfillment_attempt, download_job, job, job_state, sync_cursor, provider_cache |

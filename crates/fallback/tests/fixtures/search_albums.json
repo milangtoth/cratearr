@@ -1,0 +1,67 @@
+{
+  "id": "Daft Punk Discovery - albums",
+  "title": "Daft Punk Discovery - albums",
+  "_type": "playlist",
+  "entries": [
+    {
+      "id": "MPREb_7ltM34kr0mH",
+      "url": "https://music.youtube.com/browse/MPREb_7ltM34kr0mH",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_K8qWMWVqXGi",
+      "url": "https://music.youtube.com/browse/MPREb_K8qWMWVqXGi",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_DysYPhLwfgT",
+      "url": "https://music.youtube.com/browse/MPREb_DysYPhLwfgT",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_CtOaObihCXA",
+      "url": "https://music.youtube.com/browse/MPREb_CtOaObihCXA",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_svX3Bsp5u2B",
+      "url": "https://music.youtube.com/browse/MPREb_svX3Bsp5u2B",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_MD3Idh7KEhP",
+      "url": "https://music.youtube.com/browse/MPREb_MD3Idh7KEhP",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_78cZiOmrPmB",
+      "url": "https://music.youtube.com/browse/MPREb_78cZiOmrPmB",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_XfderSy6A4j",
+      "url": "https://music.youtube.com/browse/MPREb_XfderSy6A4j",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_60X58MWTJ3M",
+      "url": "https://music.youtube.com/browse/MPREb_60X58MWTJ3M",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    },
+    {
+      "id": "MPREb_bKCCaVsjXZ8",
+      "url": "https://music.youtube.com/browse/MPREb_bKCCaVsjXZ8",
+      "ie_key": "YoutubeTab",
+      "_type": "url"
+    }
+  ]
+}

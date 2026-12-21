@@ -26,7 +26,7 @@ export const messages = defineMessages('components.PermissionEdit', {
   requestArtistsDescription: 'Grant permission to request whole artists.',
   requestFallback: 'Use Fallback Downloads',
   requestFallbackDescription:
-    'Grant permission to download from YouTube what Lidarr cannot find.',
+    'Grant permission to fetch music from YouTube for their own requests when Lidarr cannot find it.',
   autoapprove: 'Auto-Approve',
   autoapproveMusicDescription: 'Grant automatic approval for all requests.',
   autoapproveAlbums: 'Auto-Approve Albums',

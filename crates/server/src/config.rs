@@ -19,6 +19,20 @@ pub struct Config {
     /// Take the client's address from `X-Forwarded-For`.
     pub trust_proxy: bool,
     pub env: EnvSettings,
+    pub fallback: FallbackEnv,
+}
+
+/// Folders are mounts, so they come from the environment and not from the UI.
+#[derive(Debug, Clone, Default)]
+pub struct FallbackEnv {
+    /// Where files wait for Lidarr. Must be on one file system with its `.partial`.
+    pub staging_dir: Option<PathBuf>,
+    /// Where music goes that Lidarr can't take ("standalone")
+    pub library_dir: Option<PathBuf>,
+    /// Program locations, for installs that don't have them on `PATH`
+    pub yt_dlp: Option<PathBuf>,
+    pub deno: Option<PathBuf>,
+    pub ffmpeg: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -125,6 +139,13 @@ impl Config {
                 .context("CRATEARR_HOST or CRATEARR_PORT is invalid")?,
             log_json: var("LOG_FORMAT").is_some_and(|value| value == "json"),
             trust_proxy: var("TRUST_PROXY").is_some_and(|value| value == "true" || value == "1"),
+            fallback: FallbackEnv {
+                staging_dir: var("FALLBACK_STAGING_DIR").map(PathBuf::from),
+                library_dir: var("FALLBACK_LIBRARY_DIR").map(PathBuf::from),
+                yt_dlp: var("YT_DLP").map(PathBuf::from),
+                deno: var("DENO").map(PathBuf::from),
+                ffmpeg: var("FFMPEG").map(PathBuf::from),
+            },
             env: EnvSettings {
                 session_secret: var("SESSION_SECRET"),
                 application_url: url("APPLICATION_URL")?

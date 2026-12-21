@@ -103,7 +103,7 @@ lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
   Schedules are fixed in the code, not editable.
 - Download progress on cards, the album page and the request list.
 - Migration 0005: `job_state`, `sync_cursor`, an index on `media`.
-- Moved: the media manage slide-over to M5.
+- Moved: the media manage slide-over to M8.
 
 **Acceptance**:
 - An import webhook flips an album to AVAILABLE and the request to COMPLETED
@@ -139,17 +139,24 @@ Known gaps: files that Lidarr finds by rescanning its folders send no webhook (t
 and two release groups of one artist with the same title and year can both show as
 available when only one is in the library.
 
-## M5: yt-dlp fallback
+## M5: yt-dlp fallback ✅
 
-- Settings → Fallback; `REQUEST_FALLBACK` permission; health check
-  (yt-dlp, deno, ffmpeg) with auto-disable.
-- YT Music album matcher (`#albums` search → `MPREb_` → `OLAK5uy_`),
-  track-by-track fallback, scoring, review queue UI.
-- Download queue (`download_job`/`download_track`), progress parsing,
-  cancel, retries, 429 cool-down; lofty tagging + cover; Lidarr-style naming.
-- Hand-off: staging + `DownloadedAlbumsScan` (path mapping) → `manualimport`
-  fallback; standalone library mode; "Import into Lidarr" later.
-- Escalation engine with triggers (a)–(d); "Fallback (lossy)" badge.
+- Settings → Fallback (admins): switch, three trigger switches with thresholds, the
+  staging folder as Lidarr sees it, a speed limit, and a health card (yt-dlp, deno,
+  ffmpeg, folders, cookies, last success and error, pause, old yt-dlp). The `REQUEST_FALLBACK`
+  permission. The folders and program paths are environment variables (03 §12).
+- YT Music album matcher (`#albums` search → `MPREb_` → `OLAK5uy_`), track-by-track
+  fallback, scoring, and the review queue (Fallback page, review window, ntfy "Needs review").
+- Queue (`download_job`): one album at a time, progress parsing, cancel, retries, a 30-minute
+  pause after 429/403, restart from every state; lofty tagging with the cover; Lidarr-style naming.
+- Hand-off: staging + `DownloadedAlbumsScan` (path mapping) → `manualimport`, never
+  over a track that Lidarr has a file for; standalone library folder.
+- Triggers `unmapped`, `unreachable`, `notGrabbed` (job `fulfillment-tick`) and by hand;
+  the lossy badge; `fulfillment_attempt` for every way a request is fulfilled.
+- Migration 0006: `download_job`, `fulfillment_attempt`, `media_request.fulfillment_since`.
+
+**Not in M5**: "Import into Lidarr" for standalone music; the media manage slide-over
+(moved to M8); MP3 re-encoding; fallback for requests of "all" or "future" albums.
 
 **Acceptance**:
 - With the feature off, there are no yt-dlp invocations and no fallback UI.
@@ -158,6 +165,37 @@ available when only one is in the library.
 - A later Lidarr upgrade clears the badge.
 - A low-confidence match lands in review instead of downloading.
 - Removing deno from the image disables the feature with a clear health error.
+
+Checked with tests (a stand-in yt-dlp, deno and ffmpeg, a stateful fake Lidarr; no
+internet), and by hand with the image built from the tree (read-only root, 568:568, all
+capabilities dropped, 512 MB), real Lidarr 3.1.6 and real yt-dlp 2026.12.12 on YouTube Music:
+- Off: no yt-dlp call on start, on any page or in any job, and no fallback UI. On: the card
+  showed the real versions. With `deno` masked, or a staging folder that 568 can't write,
+  the feature was unavailable with the reason.
+- A real single (1 track, Opus, 131 kbps, 174 s, ffprobe) was found, downloaded in about
+  12 s, tagged with a 500×500 cover, put in the library folder, the request completed, the
+  Lossy badge showed, and a library scan did not mark it deleted.
+- A first real download of a 4-track EP was thrown away: the album had no MBID yet, so
+  it had nowhere to go. Now such a job fails before it asks YouTube.
+- The hand-off to Lidarr (files made of one real download, served by a stand-in yt-dlp):
+  imported in 11 s, album AVAILABLE, request COMPLETED, badge, staging empty. Lidarr's scan
+  never took the files ("Unknown Artist <job id>"); the manual import took them every time,
+  also with Lidarr seeing the folder under another path. A FLAC import over them cleared
+  the badge. With FLACs imported while a job ran, the FLAC files and ids stayed: the job
+  was cancelled when all tracks had one, and only the free tracks were imported otherwise.
+- `docker kill` while downloading and while importing: the job finished, 4 track files, one
+  import, no extra process. Cancelling during a download stopped the stand-in yt-dlp and its child in 1 s.
+- Unsure match: review in the UI, rejected → cancelled, accepted → downloaded and imported.
+  The page and the review window fit 375 px wide without sideways scrolling.
+- The released 0.4.0 image (linux/amd64) started on a copy of the M5 database: sign-in,
+  search, the request list and public settings answered 200.
+- Peak memory of Cratearr with the stand-in: under 30 MiB. Real yt-dlp and deno were
+  not measured.
+
+Not checked: the 403 and 429 paths on real YouTube (not provoked), cookies, real ffmpeg
+being cancelled, a track list for an album that Lidarr knows only by MBID (Deezer is the
+source of the track list), a fallback EP end to end with real downloads (the YouTube budget
+allowed one single and one EP that failed for the reason above), more than one Lidarr server.
 
 ## M6: Discover
 

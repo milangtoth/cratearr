@@ -244,112 +244,136 @@ from an ID-exact source:
 
 ## 5. yt-dlp fallback
 
-Probed: yt-dlp `2026.12.06` (mise-managed, Deno present on this machine).
+Probed: yt-dlp `2026.12.06` (mise-managed, Deno present on this machine). Built in M5
+and run in the container image with yt-dlp `2026.12.12`, Deno `2.9.9`, ffmpeg `7.1.6`
+and Lidarr `3.1.6`. What was checked there is said under each part.
 
 ### 5.1 When it triggers
 
-The feature is **off by default**. It needs both the admin setting
-`fallback.enabled` and the user permission `REQUEST_FALLBACK` (or
-`MANAGE_REQUESTS`). Each trigger is a separate toggle:
+The feature is **off by default** (Settings → Fallback, admins). While it is off, no
+external program is started and nothing of it shows in the UI. It works on chosen
+albums of an approved request, one job per album; requests for "all" or "future" have
+no fallback. Each trigger is a separate switch, all off:
 
-| Trigger | Default when enabled | Condition |
-|---|---|---|
-| (a) unresolvable MBID | off | `needs_mapping` for ≥ N hours (default 72) |
-| (b) Lidarr unreachable / can't add | off | `retrying` for ≥ N hours (default 24), counting metadata-server add failures (§1) |
-| (c) not grabbed | off | Album monitored + searched in Lidarr for ≥ N days (default 14) with no `Grab` in `/history` and still in `/wanted/missing` |
-| (d) manual | on | Admin, or a user with `REQUEST_FALLBACK`, clicks "Fetch via fallback" |
+| Trigger | Condition (checked every 5 minutes by `fulfillment-tick`) |
+|---|---|
+| `unmapped` | the request is in `needs_mapping` for ≥ N hours (default 72) |
+| `unreachable` | `retrying` for ≥ N hours (default 24) |
+| `notGrabbed` | `sent` for ≥ N days (default 14), no `Grab` in Lidarr's `/history` for the album, and its music is not there. If Lidarr can't answer, it does not fire |
+| manual | a user with `MANAGE_REQUESTS`, or with `REQUEST_FALLBACK` for their own request |
+
+An album gets one automatic job. After a failure or a cancel only a person starts
+another. Fallback never cancels the Lidarr path: the album stays monitored.
 
 ### 5.2 Finding the source
 
-1. **YouTube Music album search.** Verified:
+1. **The wanted track list** is the provider's (Deezer): Lidarr has none for an
+   MBID. **YouTube Music album search.** Verified:
    `yt-dlp --flat-playlist -J "https://music.youtube.com/search?q=<artist> <album>#albums"`
-   returns `music.youtube.com/browse/MPREb_…` entries. Resolving one with
-   `--flat-playlist -J` yields the official album playlist
-   (`id: OLAK5uy_…`, `title: "Album - Discovery"`, 14 entries with
-   `title`, `duration`, `url`). For Daft Punk "One More Time", YouTube Music said
-   321 s and Deezer said 320 s, which supports the ±3 s tolerance.
-2. **Match** each candidate album against the provider tracklist:
-   - track count equal (or YTM ≥ provider for deluxe editions, scored down)
-   - per track: normalized title similarity ≥ 0.85, duration within ±3 s
-     (±1 % for tracks over 10 min), order agreement
-   - **reject** titles matching `/\b(live|cover|karaoke|remix|sped ?up|slowed|
-     nightcore|8d|instrumental|reverb)\b/i`, unless the *provider* title
-     has the same token
-3. **Track-by-track fallback** when no album scores ≥ threshold:
-   search `#songs` per track (`"<artist> <title>"`) and keep a result only if the
-   duration is within ±3 s and the uploader is the artist's "- Topic" channel or
-   an official artist channel. "Topic" uploads are auto-generated from label
-   deliveries.
-4. **Score** = 0.5·title + 0.3·duration + 0.1·count + 0.1·channel trust.
-   At ≥ 0.85 → auto-download. 0.6–0.85 → `fallback_review` (an admin sees
-   candidates side by side with the provider tracklist). Below 0.6 → fail.
+   returns `music.youtube.com/browse/MPREb_…` entries; each of the first 5 is resolved
+   with `--flat-playlist -J` to the official album playlist (`OLAK5uy_…`, with `title`,
+   `duration` and `url` per track). Checked live: one search and one album page found a
+   4-track EP with score 1.00. For Daft Punk "One More Time", YouTube Music said 321 s
+   and Deezer said 320 s, which supports the ±3 s tolerance.
+2. **Match** each candidate against the wanted tracks: titles by normalised
+   similarity, lengths, track count, channel. Titles with the words *live, cover,
+   karaoke, remix, sped up, slowed, nightcore, 8d, instrumental, reverb* are rejected
+   unless the wanted title has the word too.
+3. **Track by track** only when no album reaches 0.6: search `#songs` per track
+   (3 results each) and keep one only with a fitting length and channel.
+4. **Score** = 0.5·title + 0.3·duration + 0.1·count + 0.1·channel trust, then capped:
+   anything that makes the match unsure (reject words, a missing track, a very
+   different length) is at most 0.84, and a wrong artist or album at most 0.5.
+   ≥ 0.85 downloads, 0.6–0.85 waits in review, below 0.6 fails. A match that lacks a
+   wanted track, or whose lengths are unknown, always goes to review: nothing unsure
+   is downloaded without a person. A manager sees the candidates next to the wanted
+   tracks (Fallback page) and accepts or rejects; ntfy sends "Needs review".
 
 ### 5.3 Downloading
 
-- Subprocess per job via `tokio::process::Command`, killed on cancel.
-  Arguments:
-  `-f bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio -x --audio-format best`
-  (keeps the native opus/m4a; **no transcoding to FLAC**; an optional MP3/Opus re-encode
-  is a setting), `--embed-metadata` off (we tag ourselves), `--no-playlist` per
-  track, `-o <tmp>/<idx>.%(ext)s`, `--newline --progress-template
-  "download:%(progress._percent_str)s|%(progress.speed)s|%(progress.eta)s"`
-  for parseable progress, `--cookies <file>` if configured,
-  `--limit-rate`, `--sleep-requests`, `--retries 3 --fragment-retries 5`.
-- **Runtime dependencies (important):** since yt-dlp 2025.11, full YouTube
-  support needs an **external JavaScript runtime (Deno ≥ 2.3 recommended;
-  Node ≥ 22 only with `--js-runtimes node`) plus the matching `yt-dlp-ejs`
-  version** that each yt-dlp release pins. The official standalone binaries bundle
-  EJS; pip installs need `yt-dlp[default]`. Some clients also need **PO
-  tokens**, best supplied by a provider plugin (e.g. bgutil). Without the runtime,
-  formats are skipped with 403-prone warnings.
-  → The Docker image ships yt-dlp (official binary) + Deno + ffmpeg.
-  The startup health check verifies all three, and the feature disables itself
-  if any is missing.
-- ffmpeg is used for remux only (`-c copy`, e.g. webm/opus → .opus Ogg container)
-  and for embedding cover art in m4a.
-- Concurrency: a global semaphore (default 1 album, 2 parallel tracks), plus
-  per-job retry with jittered backoff (3 attempts). HTTP 429/403 results
-  trigger a cool-down of the whole queue (default 30 min).
+- A subprocess per track: no shell, `--` before the URL, only `music.youtube.com` and
+  `www.youtube.com` URLs with a parsed id, user text only inside a URL-encoded query.
+  Arguments: `--ignore-config --no-plugin-dirs --no-exec --no-update --socket-timeout
+  30 --js-runtimes deno:<path> --ffmpeg-location <path> --no-playlist -f
+  bestaudio[acodec=opus]/bestaudio[ext=m4a]/bestaudio -x --audio-format best
+  --no-mtime --newline --progress --retries 3 --fragment-retries 5 --sleep-requests 1`,
+  a progress template, `--limit-rate` if set, and `--cookies /data/cookies.txt` when
+  that file exists. It keeps the native Opus or AAC: **no re-encoding**, and
+  nothing is called lossless (MP3 re-encoding is not built).
+- **Runtime dependencies (important):** since yt-dlp 2025.11, full YouTube support
+  needs an external JavaScript runtime (Deno ≥ 2.3) and the matching `yt-dlp-ejs`
+  that each yt-dlp release pins; the official release file bundles EJS. The Docker
+  image ships yt-dlp (checksum-verified at build), Deno and ffmpeg. With any of them
+  missing, the feature is unavailable and Settings says which.
+- Each process has its own process group; the whole group is killed on cancel, on
+  a timeout (20 min per track), after 2 minutes without output, and at shutdown.
+  Checked live: cancelling during a download left no yt-dlp or child process after
+  1 s (with a stand-in yt-dlp that starts a child; real ffmpeg was not cancelled).
+- One album at a time, up to 2 tracks in parallel, 3 attempts with jittered backoff,
+  at most one lookup a second. HTTP 429, 403 or a "confirm you're not a bot"
+  answer pauses the whole queue for 30 minutes (kept across restarts).
+- The work is in `<staging>/.partial/<job-id>/` (the same file system, so the move
+  is a rename), never in `/tmp`, which is memory. A real 1-track download took
+  about 12 s; the 4-track hand-off with files from a stand-in used under 30 MiB.
+- Measured on real YouTube Music: Opus, 131 kbps, 48 kHz stereo.
 
 ### 5.4 Tagging and placement
 
-- Tagging with **`lofty`** (pure Rust; reads and writes ID3v2, MP4 atoms, Vorbis
-  comments in Ogg/Opus). Fields: artist, album artist, album, title,
-  track/total, disc/total, year/date, genre, ISRC, label (if known), embedded
-  front cover (Deezer `cover_xl`), and `MUSICBRAINZ_ARTISTID` /
-  `MUSICBRAINZ_RELEASEGROUPID` / `MUSICBRAINZ_ALBUMID` when known.
-- Naming, Lidarr-style:
+- Tagging with **`lofty`**: artist, album artist, album, title, track/total,
+  disc/total, date, genre, label, ISRC (if known), the front cover (Deezer's
+  `cover_big`, JPEG or PNG, as a picture in the Vorbis comment) and
+  `MUSICBRAINZ_*` ids when known. Checked with ffprobe on a real download: tags and a
+  500×500 cover were there.
+- Naming, like Lidarr's `CleanFileName`:
   `{Album Artist}/{Album Title} ({Release Year})/{track:00} - {Track Title}.{ext}`,
-  with multi-disc `{disc}{track:00}` and filesystem-unsafe characters replaced
-  like Lidarr's `CleanFileName`.
+  with more than one disc `{disc}-{track:00} - …`. The final path must stay inside
+  the target folder.
 
 ### 5.5 Handing off
 
-- **MBID known and the artist is in Lidarr (or can be added):** write to
-  `fallback.staging_dir/<job-id>/…`. Then `POST /command
-  {name:"DownloadedAlbumsScan", path:<lidarr-visible path>, importMode:"Move"}`.
-  Poll the command, then confirm via `/trackfile?albumId=`. If nothing was
-  imported, fall back to `GET /manualimport?folder=…&artistId=…` → `POST
-  /manualimport` with our album/track IDs. Lidarr then owns the files and can
-  **upgrade** them through its normal cutoff logic. The album stays monitored so a
-  lossless grab replaces them.
-- **No MBID:** write to `fallback.library_dir` (standalone library), which the
-  media server scans directly. Record `placement = standalone`. When the MBID
-  resolves later, a notification and button offer "Import into Lidarr", which
-  moves the folder to staging and runs the hand-off above.
+- **MBID known and the artist is in Lidarr:** files go to
+  `<staging>/<job-id>/…`. Then `POST /command {name: "DownloadedAlbumsScan", path,
+  importMode: "move"}` with the path as Lidarr sees it (setting *Staging folder in
+  Lidarr*, empty = the same), polled until it ends, then `/trackfile?albumId=`. What
+  the scan left is imported by `GET /manualimport` → `POST /manualimport` →
+  `POST /command ManualImport` with our album and track ids. **Checked against Lidarr
+  3.1.6: the scan never took our files**, because it reads the folder name (`7`) as an
+  artist ("Unknown Artist 7") and ignores them; the manual import took all of them each
+  time, also with a different path in Lidarr. The scan is kept as the cheap first try.
+- **Never import a track that already has a file in Lidarr.** A manual import replaces
+  files, so before the scan and again before the manual import the album's `/track`
+  list is read and tracks with a file are left out (files that came from this job
+  excepted). If none remain, the job ends cancelled ("Lidarr has this music now").
+  Checked live: with FLACs imported while a job ran, all four FLAC files and ids stayed;
+  with FLACs for two tracks only the other two were imported. If the album became
+  available meanwhile, the job is also cancelled before it downloads.
+- After a hand-off the trackfile ids that Lidarr gave our files are stored. The lossy
+  badge goes when none of them is left (an upgrade, checked live with a FLAC imported
+  over Opus). "Lidarr has files" alone never clears it. The album stays monitored.
+- A job that cannot reach Lidarr waits (10 tries, 2 minutes apart), then uses the
+  library folder if there is one. A restart looks at `/trackfile` and the last command
+  before it does anything, so nothing is imported twice (checked live with
+  `docker kill` while importing).
+- **No MBID:** the files go to `CRATEARR_FALLBACK_LIBRARY_DIR` ("standalone"), the
+  album is *available* by the fallback, and the request completes without Lidarr.
+  The library scan does not mark it deleted. Without a library folder the job fails
+  at once with a message saying so (before anything is downloaded). Checked live with
+  one real single. "Import into Lidarr" for standalone music is not built.
 
 ### 5.6 Upkeep
 
-- The Docker image pins yt-dlp and Deno versions. A weekly CI rebuild bumps
-  yt-dlp (yt-dlp often ships fixes within days of YouTube changes).
-- For bare-binary installs, an optional `ytdlp-update` job runs `yt-dlp -U`,
-  only when the binary is the official self-updating build and is writable.
-- At startup and daily: `yt-dlp --version`, `deno --version`, `ffmpeg
-  -version`. The result is shown on a "Fallback health" card (versions, last
-  successful download, last error, and whether the yt-dlp version is over 60 days old).
-- Fallback media gets a **"Fallback (lossy)"** badge. The DB records `source =
-  youtube_music`, `source_url`, `codec`, `bitrate_kbps`, `placement`, and the
-  per-track match score.
+- The Docker image pins yt-dlp and Deno. For bare-binary installs, updating yt-dlp
+  is up to the admin; `yt-dlp -U` is not run.
+- When the feature is switched on, at startup and daily (job `ytdlp-health`):
+  `yt-dlp --version`, `deno --version`, `ffmpeg -version`, and a test file in the
+  staging folder. Not while it is off. The Settings card shows versions, folders,
+  whether `cookies.txt` exists, the last success, the last error, a pause, and
+  whether yt-dlp is older than 60 days. With `deno` missing or the staging folder
+  not writable it said so ("deno: not found", "Staging folder: can't write there")
+  and the feature was unavailable.
+- Fallback albums get a **Lossy** badge with codec and bitrate. The job table
+  records codec, bitrate, placement and the match; `fulfillment_attempt` records every
+  way a request was fulfilled.
 
 ---
 
