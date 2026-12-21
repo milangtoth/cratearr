@@ -3,7 +3,9 @@
 
 import CachedImage from '@app/components/Common/CachedImage';
 import PageTitle from '@app/components/Common/PageTitle';
+import StatusBadge from '@app/components/StatusBadge';
 import { MusicalNoteIcon, UserIcon } from '@heroicons/react/24/solid';
+import { MediaStatus } from '@server/constants/media';
 import { Fragment, type ReactNode } from 'react';
 
 interface MediaHeaderProps {
@@ -17,6 +19,9 @@ interface MediaHeaderProps {
   blurBackdrop?: boolean;
   isArtist?: boolean;
   attributes: ReactNode[];
+  status?: MediaStatus;
+  /** Buttons */
+  actions?: ReactNode;
   /** The rest of the page */
   children: ReactNode;
 }
@@ -31,6 +36,8 @@ const MediaHeader = ({
   blurBackdrop = false,
   isArtist = false,
   attributes,
+  status,
+  actions,
   children,
 }: MediaHeaderProps) => {
   const Icon = isArtist ? UserIcon : MusicalNoteIcon;
@@ -76,6 +83,11 @@ const MediaHeader = ({
           </div>
         </div>
         <div className="media-title">
+          {status !== undefined && status !== MediaStatus.UNKNOWN && (
+            <div className="media-status">
+              <StatusBadge status={status} />
+            </div>
+          )}
           <h1 data-testid="media-title">
             {title} {year && <span className="media-year">({year})</span>}
           </h1>
@@ -91,6 +103,7 @@ const MediaHeader = ({
             ))}
           </span>
         </div>
+        {actions && <div className="media-actions">{actions}</div>}
       </div>
       {children}
     </div>

@@ -30,7 +30,7 @@ Reuse column: the Seerr file(s) copied or ported (paths relative to `_reference/
 | Seerr feature | Music equivalent | Milestone | Reuses |
 |---|---|---|---|
 | Request movie | **Request album** (`request_type='album'`) | M3 | C `RequestModal/MovieRequestModal.tsx`; P `entity/MediaRequest.ts` |
-| Request series (all / selected seasons) | **Request artist** with monitor option **all / future / none** + optional **selected albums** (`albumsToMonitor`) | M3 | C `RequestModal/TvRequestModal.tsx` (season checkboxes → album checkboxes, plus monitor radio); P `MediaRequest.ts` TV branch |
+| Request series (all / selected seasons) | **Request artist** with monitor option **all / future** or **selected albums** | M3 | C `RequestModal/TvRequestModal.tsx` (season checkboxes → album checkboxes, plus monitor radio); P `MediaRequest.ts` TV branch |
 | "Request more seasons" on partially available | "Request more albums" on partially available artists; existing/active albums greyed out | M3 | same; dedupe logic from `MediaRequest.ts` |
 | Specials toggle (`enableSpecialEpisodes`) | Include EPs/singles/compilations toggle (default: albums + EPs) | M3 | P setting |
 | 4K server / 4K request | **Secondary Lidarr instance** (e.g. lossless), `is_secondary`, separate status | M3 | P `serviceDefaults.ts#resolveService`; C 4K buttons relabelled |
@@ -41,7 +41,7 @@ Reuse column: the Seerr file(s) copied or ported (paths relative to `_reference/
 | Request list filters (pending/approved/processing/available/failed…) | same + **Needs mapping**, **Fallback** filters | M3 | C `RequestList` |
 | Request count badge (PWA) | same | M3 | C `_app.tsx` badge logic |
 | Requester tag in *arr (`tagRequests`) | same in Lidarr (`<id>-<name>` tag) | M3 | P `MediaRequestSubscriber.ts` tag logic |
-| Send to Radarr/Sonarr | **Send to Lidarr** via persisted `send_to_lidarr` job + MBID resolver | M3 | P `MediaRequestSubscriber.ts#sendToSonarr`, `api/servarr/sonarr.ts#addSeries` |
+| Send to Radarr/Sonarr | **Send to Lidarr** via persisted `send` job + MBID resolver | M3 | P `MediaRequestSubscriber.ts#sendToSonarr`, `api/servarr/sonarr.ts#addSeries` |
 | `preventSearch` | same (`searchForMissingAlbums=false`) | M3 | P |
 | `monitorNewItems` (Sonarr) | Lidarr `monitorNewItems` (`all/none/new`) per instance default | M3 | C `SonarrModal` field |
 | `SearchByNameModal` (TVDB fallback) | **MBID mapping modal** (candidates + paste MBID) | M3 | C `RequestModal/SearchByNameModal` layout |

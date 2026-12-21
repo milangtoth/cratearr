@@ -3,8 +3,8 @@
 A request manager for music, in the style of [Seerr](https://github.com/seerr-team/seerr),
 for [Lidarr](https://github.com/Lidarr/Lidarr).
 
-> **Status: early (M1).** Setup, sign-in, users, permissions and the Lidarr
-> connection work. Search comes in M2 and requests in M3. See the
+> **Status: early (M3).** Search, artist and album pages, requests, approval and
+> sending to Lidarr work. Showing what is available comes in M4. See the
 > [roadmap](docs/06-roadmap.md).
 
 ## Goals
@@ -53,6 +53,8 @@ field. [.env.example](.env.example) lists them all.
   redirect URI `https://<your address>/api/v1/auth/oidc/callback`. Copy the issuer
   URL exactly, including a slash at the end. The setup page shows both.
 - **Last.fm** (optional): an API key adds missing biographies and genres.
+- **ntfy** (optional): push messages for requests that wait for approval, need a
+  match or failed. Give the topic's full address, such as `https://ntfy.sh/my-topic`.
 - **Behind a reverse proxy**: set `CRATEARR_TRUST_PROXY=true`, so sign-in limits
   count per visitor instead of for everyone together.
 
@@ -62,6 +64,9 @@ prints a new one:
 ```bash
 docker exec cratearr cratearr reset-owner-password
 ```
+
+Before the first request, choose a quality profile, metadata profile and root folder
+for your Lidarr server under Settings → Services. Requests can't be sent without them.
 
 ### Back up and restore
 

@@ -15,6 +15,7 @@ use crate::{
     auth::random_token,
     config::{EnvSettings, parse_http_url},
     error::{ApiError, ApiResult},
+    notify::split_topic,
 };
 
 /// Id of the Lidarr instance that comes from environment variables. Stored
@@ -98,6 +99,14 @@ pub struct MetadataSettings {
     pub lastfm_api_key: String,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct NotificationSettings {
+    /// Server and topic. Empty turns ntfy off.
+    pub ntfy_url: String,
+    pub ntfy_token: String,
+}
+
 /// Follows Seerr's `SonarrSettings`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -176,6 +185,7 @@ struct Stored {
     login: LoginSettings,
     lidarr: Vec<LidarrInstance>,
     metadata: MetadataSettings,
+    notifications: NotificationSettings,
     internal: Internal,
 }
 
@@ -192,6 +202,7 @@ impl Settings {
             login: read(&db, "login").await?,
             lidarr: read(&db, "lidarr").await?,
             metadata: read(&db, "metadata").await?,
+            notifications: read(&db, "notifications").await?,
             internal: read(&db, "internal").await?,
         };
         let settings = Self {
@@ -376,6 +387,60 @@ impl Settings {
         Ok(())
     }
 
+    // Notifications ---------------------------------------------------------
+
+    pub async fn notifications(&self) -> NotificationSettings {
+        match &self.env.ntfy {
+            Some(ntfy) => NotificationSettings {
+                ntfy_url: ntfy.url.clone(),
+                ntfy_token: ntfy.token.clone(),
+            },
+            None => self.stored.read().await.notifications.clone(),
+        }
+    }
+
+    pub async fn notifications_view(&self) -> Value {
+        let settings = self.notifications().await;
+        let locked: &[&str] = match self.env.ntfy {
+            Some(_) => &["ntfyUrl", "ntfyToken"],
+            None => &[],
+        };
+        json!({
+            "ntfyUrl": settings.ntfy_url,
+            "ntfyTokenSet": !settings.ntfy_token.is_empty(),
+            "locked": locked,
+        })
+    }
+
+    /// Checks new settings and fills in the stored token when the form left it
+    /// empty. The token only goes to the address it was entered for.
+    pub async fn checked_notifications(
+        &self,
+        mut new: NotificationSettings,
+    ) -> ApiResult<NotificationSettings> {
+        let current = self.notifications().await;
+        if new.ntfy_token.is_empty() && new.ntfy_url == current.ntfy_url {
+            new.ntfy_token = current.ntfy_token;
+        }
+        if !new.ntfy_url.is_empty() && split_topic(&new.ntfy_url).is_none() {
+            return Err(ApiError::bad_request(
+                "Enter a URL with a topic, such as https://ntfy.example.com/cratearr.",
+            ));
+        }
+        Ok(new)
+    }
+
+    pub async fn update_notifications(&self, new: NotificationSettings) -> ApiResult<()> {
+        if self.env.ntfy.is_some() {
+            return Err(locked_error("ntfyUrl"));
+        }
+        let new = self.checked_notifications(new).await?;
+        let mut stored = self.stored.write().await;
+        write(&self.db, "notifications", &new).await?;
+        stored.notifications = new;
+        Ok(())
+    }
+
     // Lidarr ----------------------------------------------------------------
 
     pub async fn lidarr(&self) -> Vec<LidarrInstance> {
@@ -409,6 +474,18 @@ impl Settings {
             );
         }
         instances
+    }
+
+    /// The server with this id, or else the default one. Secondary servers are
+    /// not used yet.
+    pub async fn lidarr_server(&self, id: Option<i64>) -> Option<LidarrInstance> {
+        let mut servers = self.lidarr().await;
+        servers.retain(|server| !server.is_secondary);
+        let position = servers
+            .iter()
+            .position(|server| Some(server.id) == id)
+            .or_else(|| servers.iter().position(|server| server.is_default))?;
+        Some(servers.swap_remove(position))
     }
 
     /// Fills in the stored API key when the form left it empty. The key only

@@ -2,9 +2,11 @@
 // Copyright (c) 2020 sct and Seerr contributors. MIT License. See THIRD_PARTY_LICENSES.md.
 
 import CachedImage from '@app/components/Common/CachedImage';
+import StatusBadgeMini from '@app/components/Common/StatusBadgeMini';
 import type { AlbumSummary, ArtistSummary } from '@app/types/music';
 import defineMessages from '@app/utils/defineMessages';
 import { MusicalNoteIcon, UserIcon } from '@heroicons/react/24/solid';
+import { MediaStatus } from '@server/constants/media';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useIntl } from 'react-intl';
@@ -18,6 +20,7 @@ interface CardProps {
   title: string;
   subtitle: string;
   image: string | null;
+  status?: MediaStatus;
   round?: boolean;
   /** Fill the grid cell instead of using a slider's fixed width. */
   canExpand?: boolean;
@@ -28,6 +31,7 @@ const Card = ({
   title,
   subtitle,
   image,
+  status,
   round = false,
   canExpand = false,
 }: CardProps) => {
@@ -38,7 +42,7 @@ const Card = ({
     <Link
       href={href}
       title={title}
-      className={`block rounded-xl bg-gray-800 p-2 text-white shadow ring-1 ring-gray-700 transition duration-150 ease-in-out hover:bg-gray-700 hover:ring-gray-500 focus-visible:bg-gray-700 focus-visible:ring-gray-500 ${
+      className={`relative block rounded-xl bg-gray-800 p-2 text-white shadow ring-1 ring-gray-700 transition duration-150 ease-in-out hover:bg-gray-700 hover:ring-gray-500 focus-visible:bg-gray-700 focus-visible:ring-gray-500 ${
         canExpand ? 'w-full' : 'w-36 md:w-44'
       }`}
     >
@@ -60,6 +64,11 @@ const Card = ({
           <Icon className="absolute inset-0 m-auto h-1/3 text-gray-600" />
         )}
       </div>
+      {status !== undefined && status !== MediaStatus.UNKNOWN && (
+        <div className="absolute right-3 top-3">
+          <StatusBadgeMini status={status} />
+        </div>
+      )}
       <div className={`px-1 pt-2 ${round ? 'text-center' : ''}`}>
         <div className="truncate text-sm font-bold">{title}</div>
         <div className="h-5 truncate text-sm text-gray-400">{subtitle}</div>
@@ -82,6 +91,7 @@ export const ArtistCard = ({
       title={artist.name}
       subtitle={artist.disambiguation || intl.formatMessage(messages.artist)}
       image={artist.image}
+      status={artist.status}
       round
       canExpand={canExpand}
     />
@@ -104,6 +114,7 @@ export const AlbumCard = ({
       .filter(Boolean)
       .join(' · ')}
     image={album.image}
+    status={album.status}
     canExpand={canExpand}
   />
 );

@@ -96,6 +96,22 @@ payload has `eventType`, `instanceName` and `applicationUrl`.
 `WebhookAlbum`: `id, mbId, title, disambiguation, overview, albumType, secondaryAlbumTypes, releaseDate, genres, images`.
 `WebhookTrackFile`: `id, path, quality, qualityVersion, releaseGroup, sceneName, size, dateAdded`.
 
+### Measured with Lidarr 3.1.6 (M3)
+
+- `POST /artist` answers within a second and loads the albums in the background.
+  `addOptions` stays non-null until that is done (4–5 s). Changes made before are overwritten.
+- With `monitor: none` the artist itself ends up unmonitored, whatever `monitored` says.
+  Monitored albums of such an artist are missing from `/wanted/missing`.
+- `POST /album` with `addType: manual` adds an album outside the metadata profile, and
+  it survives `RefreshArtist`.
+- A 400 body is a list of `{propertyName, errorCode, errorMessage}`. `ArtistExistsValidator` and
+  `AlbumExistsValidator` mean it is there already. `MusicbrainzId` without a code means
+  that the ID is unknown.
+- With the metadata server down, adding answers 500 and lookups 503.
+- Tag labels are lowercased, and creating an existing one returns its ID.
+- `artist/lookup` returns MusicBrainz' links, usually with one to Deezer. Lookups can take
+  more than 25 s.
+
 ### Findings from the source that change the design
 
 1. **Adding needs Lidarr's metadata server, even with a correct MBID.**
@@ -177,6 +193,8 @@ either breaks Lidarr lookups.
 ---
 
 ## 4. MBID resolution strategy
+
+> The first plan. M3 built a stricter and simpler one: 03 §5.
 
 Runs **only** when a request enters APPROVED (or on a manual retry, or the
 scheduled retry job). Runs per entity: the artist first, then each requested album.

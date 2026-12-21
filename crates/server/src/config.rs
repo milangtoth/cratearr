@@ -9,6 +9,8 @@ use std::{net::SocketAddr, path::PathBuf};
 use anyhow::{Context, bail};
 use reqwest::Url;
 
+use crate::notify::split_topic;
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub data_dir: PathBuf,
@@ -27,6 +29,15 @@ pub struct EnvSettings {
     pub jellyfin_url: Option<String>,
     pub oidc: Option<EnvOidc>,
     pub lastfm_api_key: Option<String>,
+    pub ntfy: Option<EnvNtfy>,
+}
+
+#[derive(Debug, Clone)]
+pub struct EnvNtfy {
+    /// Server and topic
+    pub url: String,
+    /// May be empty
+    pub token: String,
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +102,22 @@ impl Config {
             ),
         };
 
+        let ntfy = match (url("NTFY_URL")?, var("NTFY_TOKEN")) {
+            (Some(url), token) => {
+                if split_topic(&url).is_none() {
+                    bail!(
+                        "CRATEARR_NTFY_URL needs a topic, as in https://ntfy.example.com/cratearr"
+                    );
+                }
+                Some(EnvNtfy {
+                    url,
+                    token: token.unwrap_or_default(),
+                })
+            }
+            (None, None) => None,
+            (None, Some(_)) => bail!("CRATEARR_NTFY_TOKEN needs CRATEARR_NTFY_URL"),
+        };
+
         Ok(Self {
             data_dir: var("DATA_DIR").unwrap_or_else(|| "/data".into()).into(),
             listen: format!("{host}:{port}")
@@ -105,6 +132,7 @@ impl Config {
                 lidarr,
                 jellyfin_url: url("JELLYFIN_URL")?,
                 lastfm_api_key: var("LASTFM_API_KEY"),
+                ntfy,
                 oidc,
             },
         })

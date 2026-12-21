@@ -6,8 +6,14 @@ mod config;
 mod db;
 mod error;
 mod images;
+mod jobs;
+mod media;
 mod music;
+mod notify;
+mod requests;
+mod resolve;
 mod routes;
+mod send;
 mod settings;
 mod setup;
 #[cfg(test)]
@@ -40,6 +46,7 @@ pub struct AppState {
     pub settings: Arc<Settings>,
     pub http: reqwest::Client,
     pub catalog: Catalog,
+    pub wake: Arc<jobs::Wake>,
     pub image_dir: PathBuf,
     pub limiter: Arc<Limiter>,
     pub oidc: Arc<PendingLogins>,
@@ -53,6 +60,7 @@ impl AppState {
         let http = cratearr_core::http::client()?;
         Ok(Self {
             catalog: Catalog::new(db.clone(), http.clone(), Arc::clone(&settings), providers),
+            wake: Arc::default(),
             image_dir: cfg.data_dir.join("cache/images"),
             settings,
             db,
@@ -151,7 +159,11 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let shutdown = shutdown_signal()?;
     let state = AppState::new(&cfg, Providers::default()).await?;
     let db = state.db.clone();
-    let clean_up = tokio::spawn(clean_up_daily(state.clone()));
+    let background = [
+        tokio::spawn(clean_up_daily(state.clone())),
+        tokio::spawn(jobs::work(state.clone(), jobs::Kind::Send)),
+        tokio::spawn(jobs::work(state.clone(), jobs::Kind::Push)),
+    ];
     let listener = tokio::net::TcpListener::bind(cfg.listen).await?;
     tracing::info!(version = routes::VERSION, addr = %cfg.listen, data_dir = %cfg.data_dir.display(), "Cratearr listening");
 
@@ -160,7 +172,9 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown)
         .await?;
 
-    clean_up.abort();
+    for task in background {
+        task.abort();
+    }
     // Closing the last connection checkpoints the WAL into the main file.
     db.close().await;
     tracing::info!("shut down cleanly");

@@ -1,3 +1,5 @@
+import type { MediaStatus } from '@server/constants/media';
+
 /** Answers of /search, /artist and /album. Mirrors crates/metadata/src/lib.rs. */
 
 export type MusicSource = 'lidarr' | 'deezer' | 'apple' | 'lastfm';
@@ -8,6 +10,8 @@ export interface ArtistSummary {
   name: string;
   image: string | null;
   disambiguation: string;
+  /** Whether it was requested. Left out of candidates and new answers. */
+  status?: MediaStatus;
 }
 
 export interface AlbumSummary {
@@ -20,6 +24,7 @@ export interface AlbumSummary {
   releaseDate: string | null;
   albumType: 'album' | 'ep' | 'single' | 'other';
   secondaryTypes: string[];
+  status?: MediaStatus;
 }
 
 export interface Artist extends ArtistSummary {

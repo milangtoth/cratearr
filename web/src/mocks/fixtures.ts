@@ -1,4 +1,6 @@
+import type { User } from '@app/hooks/useUser';
 import type { Album, AlbumSummary, Artist } from '@app/types/music';
+import type { MusicRequest, RequestPage } from '@app/types/request';
 import { DiscoverSliderType } from '@server/constants/discover';
 import { MediaServerType } from '@server/constants/server';
 import { UserType } from '@server/constants/user';
@@ -95,6 +97,53 @@ const album: Album = {
   tracksSource: null,
 };
 
+const media = {
+  id: 1,
+  musicId: artist.id,
+  musicIds: [artist.id],
+  title: artist.name,
+  image: null,
+  releaseDate: null,
+  status: 2,
+  needsMapping: true,
+};
+
+// Only what a request shows of its user
+const requester = admin as unknown as User;
+
+const request: MusicRequest = {
+  id: 1,
+  status: 1,
+  monitor: 'all',
+  artist: media,
+  albums: [],
+  requestedBy: requester,
+  modifiedBy: null,
+  fulfillmentState: 'none',
+  fulfillmentError: null,
+  options: {},
+  createdAt: '2026-12-01T12:00:00.000Z',
+  updatedAt: '2026-12-01T12:00:00.000Z',
+};
+
+const requestPage: RequestPage = {
+  pageInfo: { pages: 1, pageSize: 10, results: 2, page: 1 },
+  results: [
+    request,
+    {
+      ...request,
+      id: 2,
+      status: 2,
+      monitor: null,
+      albums: [
+        { ...media, id: 2, musicId: 'deezer:2', title: albumSummary.title },
+      ],
+      modifiedBy: requester,
+      fulfillmentState: 'needs_mapping',
+    },
+  ],
+};
+
 const quota = { used: 0, restricted: false };
 
 export const fixtures: Record<string, unknown> = {
@@ -119,17 +168,22 @@ export const fixtures: Record<string, unknown> = {
     enabled: true,
     isBuiltIn: true,
   })),
-  '/api/v1/request': emptyPage,
+  '/api/v1/request': requestPage,
+  '/api/v1/request/2/candidates/1': [{ ...artist, linked: true }],
+  '/api/v1/service/lidarr': [],
+  '/api/v1/settings/notifications/ntfy': {
+    ntfyUrl: '',
+    ntfyTokenSet: false,
+    locked: [],
+  },
   '/api/v1/request/count': {
-    total: 0,
-    movie: 0,
-    tv: 0,
-    pending: 0,
-    approved: 0,
+    total: 2,
+    pending: 1,
+    approved: 1,
     declined: 0,
-    processing: 0,
-    available: 0,
+    failed: 0,
     completed: 0,
+    mapping: 1,
   },
   '/api/v1/issue': emptyPage,
   '/api/v1/issue/count': { total: 0, open: 0, closed: 0 },
@@ -160,7 +214,7 @@ export const fixtures: Record<string, unknown> = {
   },
   '/api/v1/user/1': admin,
   '/api/v1/user/1/quota': { movie: quota, tv: quota },
-  '/api/v1/user/1/requests': emptyPage,
+  '/api/v1/user/1/requests': requestPage,
   '/api/v1/user/1/watch_data': { recentlyWatched: [], playCount: 0 },
   '/api/v1/settings/main': {
     ...publicSettings,

@@ -405,10 +405,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cratearr-resolver"
-version = "0.2.0"
-
-[[package]]
 name = "cratearr-server"
 version = "0.2.0"
 dependencies = [

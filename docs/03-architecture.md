@@ -29,7 +29,7 @@ Decision: **Rust** (Axum 0.8, Tokio, SQLx/SQLite, reqwest/rustls, serde, tracing
                     │  └─ /*             SPA fallback → index.html                                  │
                     │                                                                               │
                     │  metadata ──► Lidarr search · Deezer · iTunes · Last.fm · Discogs (+TTL cache) │
-                    │  resolver ──► mbid_mapping · Wikidata · Last.fm · [MusicBrainz] · Lidarr      │
+                    │  resolver ──► Lidarr lookup · Wikidata                                      │
                     │  fulfillment ─► LidarrFulfiller ──► Lidarr API v1                             │
                     │              └► YtDlpFulfiller ──► yt-dlp + deno + ffmpeg ──► lofty tags      │
                     │  scheduler (cron jobs) · job queue (persisted) · notifier (agents)            │
@@ -46,14 +46,13 @@ crates/
                Notification, FulfillmentState…), ids, errors, http client builder
                (timeouts, retries with jitter, rate limiter), TTL cache trait
   metadata/    Lidarr, Deezer, iTunes and Last.fm answers as shared types
-  resolver/    MBID resolver chain + scoring (depends on metadata, lidarr)
   lidarr/      typed Lidarr v1 client + webhook payload types
   fallback/    yt-dlp runner, YT Music matcher, tagger (lofty), placement/hand-off
   mediaserver/ Jellyfin login (M1); Plex, Emby, Subsonic/Navidrome (M7)
 web/           React + Vite frontend (copied/adapted from Seerr)
 ```
 
-Dependency direction: `server → {resolver, fallback, mediaserver} → metadata → lidarr → core`.
+Dependency direction: `server → {fallback, mediaserver} → metadata → lidarr → core`.
 Only `server` knows about the DB schema. The library crates return plain
 structs, so we can test them with recorded HTTP fixtures (`wiremock`, dev-only).
 
@@ -118,61 +117,59 @@ it to help.
 - Cratearr never calls MusicBrainz or `api.lidarr.audio` to browse. A test records every
   host name and fails on an unexpected one.
 
-## 5. MBID resolver (`crates/resolver`)
+## 5. MBID resolver (`server/src/resolve.rs`)
 
-```rust
-pub struct Resolver { steps: Vec<Box<dyn ResolveStep>>, threshold: u8 }
-#[async_trait] pub trait ResolveStep { async fn candidates(&self, e: &EntityCtx) -> StepResult; }
-pub enum Resolution { Resolved{mbid, confidence, source}, NeedsMapping{candidates}, Retry{after} }
-```
+It runs only while a request is sent, never from browse paths. Music found through
+Lidarr already has its MBID and skips it. A wrong match would download the wrong
+music, so there is no score and no threshold: a match is certain or a person decides.
 
-Steps in order: `CachedMapping`, `Wikidata`, `LastFm`, `MusicBrainz`
-(optional), `LidarrLookup`. Each step returns scored candidates (scoring in
-02 §4). The chain stops at the first candidate at or above the threshold. Transient
-errors (network, 5xx, circuit open) produce `Retry`. "No candidates" moves on
-to the next step. The resolver runs only from the fulfillment pipeline,
-never from browse paths. An item found through Lidarr already has its MBID and
-skips the resolver.
+- **Artist**: the artists that a Lidarr lookup of the name returns carry MusicBrainz'
+  links. Exactly one of them must link to the Deezer or Apple Music page that was
+  picked. If two do (it happens: Omega, Deezer 13654), nobody is trusted. If none
+  does, Wikidata is asked for the same ID. The name alone never counts.
+- **Album**: among the albums of the resolved artist, the one with the same title,
+  first in full and then without edition words ("(Remastered 2009)", "- EP"). Several are
+  narrowed down by type, then year (±1). The type or the year must agree as well.
+  Otherwise Wikidata, by the Deezer or Apple album ID.
+- Everything else gets `fulfillment_state = needs_mapping`. An admin chooses among
+  live candidates or enters an MBID, which Lidarr must know. Albums must be by the
+  request's artist.
+
+If Lidarr doesn't answer, the request is retried. If Wikidata doesn't, a person decides.
+Last.fm and MusicBrainz itself are not used. If a found MBID belongs to another `media`
+row already, the two rows are merged.
 
 ## 6. Lidarr client (`crates/lidarr`)
 
-A typed port of Seerr's `ServarrBase` + `SonarrAPI` shape: `system_status`,
-`quality_profiles`, `metadata_profiles`, `root_folders`, `tags`/`create_tag`,
-`artist_by_mbid`, `add_artist`, `update_artist`, `albums_by_artist`,
-`add_album`, `monitor_albums`, `command(Command)`, `command_status`, `queue`,
-`wanted_missing`, `history_since`, `track_files`, `manual_import_{get,post}`.
-Profiles and root folders use the rolling cache (1 h). Errors are classified as
-`Unreachable | Unauthorized | MetadataUnavailable | NotFound | Rejected(msg)`.
-`MetadataUnavailable` is detected from the 5xx/400 bodies that Lidarr returns
-when `AddSkyhookData` fails. Only `Rejected` and `Unauthorized` are terminal.
+A small typed client for the calls that are needed. Errors are classified as
+`Unreachable | Unauthorized | NotLidarr | Status | Exists | UnknownId | Rejected(message)`.
+Lidarr's metadata server being down shows up as a 5xx status. For the sender only
+`Rejected` and `Unauthorized` are final. `UnknownId` sends a matched ID back to
+mapping, `Exists` means "look again", and the rest is retried.
+Profiles, root folders and tags are cached for an hour, and longer while Lidarr is down.
 
 Multiple instances: a list of `LidarrInstance` in settings (like Seerr's
 `sonarr[]`), with `is_default` and `is_secondary`. "Secondary" plays the role of
-Seerr's 4K server, for example a lossless instance.
+Seerr's 4K server, for example a lossless instance. Requests can't use it yet.
 
 ## 7. Fulfillment layer
 
-```rust
-#[async_trait]
-pub trait Fulfiller: Send + Sync {
-    fn kind(&self) -> FulfillmentSource;                       // Lidarr | YtDlp
-    async fn health(&self) -> Health;
-    async fn submit(&self, req: &FulfillmentRequest) -> Result<Submission, FulfillError>;
-    async fn poll(&self, sub: &Submission) -> Result<Progress, FulfillError>;
-    async fn cancel(&self, sub: &Submission) -> Result<()>;
-}
-```
+**Sending to Lidarr** (`server/src/send.rs`, the port of Seerr's `sendToSonarr`). Every
+step can be repeated, so a restart simply runs it again:
 
-- **`LidarrFulfiller`** (the Seerr `sendToSonarr` port):
-  1. Resolve the artist MBID (+ album MBIDs for selected-album requests).
-  2. `artist_by_mbid`. If it exists → PUT with merged tags, then `album/monitor`
-     for the requested albums and `AlbumSearch`. If not → POST `/artist` with
-     `addOptions.monitor` from the request (`all | future | none`) and
-     `albumsToMonitor` for selected albums, plus `searchForMissingAlbums`
-     unless `prevent_search`.
-  3. Requested albums missing after `RefreshArtist` (filtered by metadata
-     profile) → `POST /album` with `addType=manual`.
-  4. Store `lidarr_artist_id`, `lidarr_album_id`, `service_id` on the media rows.
+1. Resolve the missing MBIDs (§5).
+2. Find the artist by MBID, or add it with `addOptions.monitor` = `all`, `future` or
+   `none` (selected albums). `monitorNewItems` is `all` for artist requests, else `none`.
+3. While `addOptions` is not null, Lidarr is still loading the albums and would undo
+   any change. The job runs again two seconds later.
+4. Add requested albums that the metadata profile left out, with `addType=manual`.
+5. Monitor the artist (`/artist/editor`, which also adds the tags), then the albums, and check
+   that it worked. Lidarr ignores monitored albums of an unmonitored artist.
+6. Search, unless `prevent_search` is on or only future albums were requested.
+
+The yt-dlp fallback (M5) becomes the second way to fulfill a request. A common trait
+comes when there are two.
+
 - **`YtDlpFulfiller`**: match (02 §5.2) → download queue → tag → place/hand-off.
   Unlike Lidarr, it produces files itself, so `poll` reports real progress.
 - **Escalation engine** (`server::fulfillment::escalate`), run by the
@@ -189,14 +186,12 @@ pub trait Fulfiller: Send + Sync {
   Fallback never cancels the Lidarr path. Both can be active, and a Lidarr
   import supersedes fallback files (the badge is cleared).
 
-**Persisted job queue.** Seerr's fire-and-forget `.then()` is replaced by a
-`job` table (see 04) consumed by a Tokio worker pool. Each job has a `kind`,
-`payload` JSON, `run_after`, `attempts`, `max_attempts`, `locked_until`
-(lease), and `last_error`. Leases make it crash-safe: jobs leased by a dead
-process become runnable again when the lease expires. Kinds:
-`send_to_lidarr`, `resolve_mbid`, `fallback_match`, `fallback_download`,
-`fallback_import`, `notify`. Concurrency per kind is configurable
-(fallback downloads default to 1).
+**Persisted job queue** (`server/src/jobs.rs`). Seerr's fire-and-forget `.then()` is
+replaced by a `job` table (see 04). One loop per kind (`send`, `push`) runs its due
+jobs one after the other. A row is deleted when its work is done, so jobs that a crash
+interrupted run again. There is only one process, so no leases are needed.
+Before a run the job is pushed back by 30 s, doubled for each attempt up to 10 minutes.
+Requests are retried without end, notifications 12 times.
 
 ## 8. Scheduler
 
@@ -261,9 +256,11 @@ Agents implement:
 ```
 
 **ntfy** ships in M3, because a pending request must reach the admin's phone.
+It sends new pending requests, failed ones and ones that need mapping; the agent
+trait comes with the second agent.
 The other agents follow in M8: **webhook, Discord, email (lettre +
 minijinja templates ported from Seerr's pug), Gotify, Telegram,
-Pushover, Slack, Pushbullet, web push** (VAPID). Sends go through the `notify`
+Pushover, Slack, Pushbullet, web push** (VAPID). Sends go through the `push`
 job kind, so slow agents never block request handling and failures retry.
 
 ## 11. Frontend

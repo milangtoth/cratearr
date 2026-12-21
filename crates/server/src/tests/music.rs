@@ -483,6 +483,7 @@ async fn browsing_never_contacts_musicbrainz() {
             deezer: url(&format!("api.deezer.com:{port}/deezer/")),
             itunes: url(&format!("itunes.apple.com:{port}/itunes/")),
             lastfm: url(&format!("ws.audioscrobbler.com:{port}/lastfm/")),
+            wikidata: url(&format!("query.wikidata.org:{port}/wikidata/")),
         },
     );
 

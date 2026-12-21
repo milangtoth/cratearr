@@ -36,6 +36,49 @@ fn deezer_id(artist: &LidarrArtist) -> Option<u64> {
         .min()
 }
 
+/// Whether one of the links is the page of `id` on Deezer or Apple Music.
+fn links_to(artist: &LidarrArtist, id: &MusicId) -> bool {
+    let (site, id) = match id {
+        MusicId::Deezer(id) => ("deezer.com/", id.to_string()),
+        MusicId::Apple(id) => ("music.apple.com/", id.to_string()),
+        MusicId::Mbid(_) => return false,
+    };
+    artist.links.iter().flatten().any(|link| {
+        let page = link.url.split(['?', '#']).next().unwrap_or_default();
+        let mut parts = page.trim_end_matches('/').rsplit('/');
+        page.contains(site)
+            && page.contains("/artist/")
+            && parts
+                .next()
+                .is_some_and(|last| last.trim_start_matches("id") == id)
+    })
+}
+
+/// Artists a search for `name` finds, and whether each links to `id`.
+pub async fn artists_like(
+    lidarr: &Lidarr,
+    name: &str,
+    id: &MusicId,
+) -> Result<Vec<(ArtistSummary, bool)>> {
+    let found = lidarr.artist_lookup(name).await.map_err(failed)?;
+    let with_link = |artist| (artist_summary(artist), links_to(artist, id));
+    Ok(found.iter().map(with_link).collect())
+}
+
+/// Albums of this artist that a search for `title` finds.
+pub async fn albums_like(
+    lidarr: &Lidarr,
+    artist: &ArtistRef,
+    title: &str,
+) -> Result<Vec<AlbumSummary>> {
+    let term = format!("{} {title}", artist.name);
+    let found = lidarr.album_lookup(&term).await.map_err(failed)?;
+    let albums = found.iter().map(album_summary);
+    Ok(albums
+        .filter(|album| album.artist.id == artist.id)
+        .collect())
+}
+
 fn artist_summary(artist: &LidarrArtist) -> ArtistSummary {
     ArtistSummary {
         id: MusicId::Mbid(artist.foreign_artist_id.clone()).to_string(),

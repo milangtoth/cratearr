@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Request an artist (all or only future albums) or chosen albums, for yourself or
+  somebody else, with quality profile, metadata profile, root folder and tags.
+- Approve, decline, edit, retry and delete requests.
+- Approved requests go to Lidarr, and wait there if Lidarr is down.
+- If the MusicBrainz ID of a result from Deezer or Apple isn't certain, an admin chooses the match.
+- Push messages through ntfy for requests that wait for approval, need a match or failed.
+
 ## 0.2.0 (2026-12-21)
 
 - Search for artists and albums through Lidarr, with Deezer and iTunes as fallback.

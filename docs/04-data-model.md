@@ -47,7 +47,7 @@ new request status. The UI shows `fulfillment_state` as a secondary badge.
 
 ```sql
 -- users / auth ---------------------------------------------------------------
--- Later migrations add columns here: quotas (M3), Plex and Subsonic ids (M7),
+-- Later migrations add columns here: quotas (M8), Plex and Subsonic ids (M7),
 -- password reset and notification settings (M8). There is no user_settings table.
 CREATE TABLE user (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,  -- id 1 is the owner; ids are never reused
@@ -86,94 +86,74 @@ CREATE TABLE user_push_subscription (
 
 -- settings (replaces Seerr settings.json) -------------------------------------
 CREATE TABLE settings (
-  section    TEXT PRIMARY KEY,   -- main | login | lidarr | internal
+  section    TEXT PRIMARY KEY,   -- main | login | metadata | notifications | lidarr | internal
   value      TEXT NOT NULL,      -- JSON; values from environment variables are never stored
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ'))
 ) STRICT;
 
 -- media ------------------------------------------------------------------------
+-- M4 adds the slug for links; M5 quality and the lossy flag; M7 media server ids.
 CREATE TABLE media (
-  id            INTEGER PRIMARY KEY,
-  media_type    TEXT NOT NULL CHECK (media_type IN ('artist','album')),
-  parent_id     INTEGER REFERENCES media(id) ON DELETE CASCADE,   -- album → its primary artist
-  title         TEXT NOT NULL,          -- denormalized for lists/notifications
-  sort_title    TEXT,
-  deezer_id     INTEGER, apple_id INTEGER, discogs_id INTEGER,
-  lastfm_url    TEXT,
-  mbid          TEXT,                   -- artist or release-group MBID; set at once for Lidarr results, else NULL until resolved
-  mbid_source   TEXT, mbid_confidence INTEGER,
-  upc           TEXT,                   -- albums
-  release_date  TEXT, record_type TEXT, -- albums: album|ep|single|compile
-  image_url     TEXT,
-  status            INTEGER NOT NULL DEFAULT 1,   -- MediaStatus, primary Lidarr
-  status_secondary  INTEGER NOT NULL DEFAULT 1,   -- Seerr status4k → secondary (e.g. lossless) instance
-  service_id INTEGER, service_id_secondary INTEGER,               -- which Lidarr instance
-  lidarr_id INTEGER, lidarr_id_secondary INTEGER,                 -- Lidarr artistId / albumId
-  lidarr_slug TEXT, lidarr_slug_secondary TEXT,
-  fulfillment_source TEXT,             -- source of the files we know about
-  quality TEXT,                        -- e.g. "FLAC 16/44.1", "Opus ~160 kbps"
-  is_lossy_fallback INTEGER NOT NULL DEFAULT 0,  -- drives "Fallback (lossy)" badge
-  rating_key TEXT, jellyfin_media_id TEXT, subsonic_id TEXT,      -- media server ids (M7)
-  media_added_at TEXT, last_album_change TEXT,
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  id           INTEGER PRIMARY KEY,
+  media_type   TEXT NOT NULL CHECK (media_type IN ('artist','album')),
+  artist_id    INTEGER REFERENCES media(id) ON DELETE CASCADE,  -- albums only
+  title        TEXT NOT NULL,
+  image        TEXT,
+  release_date TEXT,              -- albums, YYYY-MM-DD
+  album_type   TEXT,
+  mbid         TEXT,              -- NULL until resolved
+  deezer_id    INTEGER,
+  apple_id     INTEGER,
+  status       INTEGER NOT NULL DEFAULT 1,  -- MediaStatus
+  server_id    INTEGER,           -- the Lidarr server that has it
+  lidarr_id    INTEGER,           -- its id there
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ'))
 ) STRICT;
-CREATE UNIQUE INDEX media_deezer   ON media(media_type, deezer_id)  WHERE deezer_id  IS NOT NULL;
-CREATE UNIQUE INDEX media_apple    ON media(media_type, apple_id)   WHERE apple_id   IS NOT NULL;
-CREATE UNIQUE INDEX media_mbid     ON media(media_type, mbid)       WHERE mbid       IS NOT NULL;
-CREATE        INDEX media_status   ON media(status);
-CREATE        INDEX media_parent   ON media(parent_id);
+CREATE UNIQUE INDEX media_mbid   ON media(media_type, mbid)      WHERE mbid IS NOT NULL;
+CREATE UNIQUE INDEX media_deezer ON media(media_type, deezer_id) WHERE deezer_id IS NOT NULL;
+CREATE UNIQUE INDEX media_apple  ON media(media_type, apple_id)  WHERE apple_id IS NOT NULL;
+CREATE INDEX media_artist ON media(artist_id);
 
--- A row has a Deezer ID, an MBID, or both. When the resolver finds an MBID that
+-- A row has an ID from Deezer or Apple, an MBID, or several. When the resolver finds an MBID that
 -- another row already has, the two rows are merged in one transaction: requests move
--- to the older row, which also takes over the missing IDs.
-
--- MBID crosswalk cache (independent of media rows; reused across requests)
-CREATE TABLE mbid_mapping (
-  provider TEXT NOT NULL, provider_id TEXT NOT NULL, entity TEXT NOT NULL,  -- artist|album
-  mbid TEXT,                           -- NULL = negative cache
-  confidence INTEGER NOT NULL, source TEXT NOT NULL,   -- cache|wikidata|lastfm|musicbrainz|lidarr|manual
-  candidates TEXT,                     -- JSON (for needs_mapping UI)
-  next_attempt_at TEXT, attempts INTEGER NOT NULL DEFAULT 0,
-  updated_at TEXT NOT NULL,
-  PRIMARY KEY (provider, provider_id, entity)
-) STRICT;
+-- to the row with the MBID, which also takes over the missing IDs.
 
 -- requests -----------------------------------------------------------------------
+-- A request is always about one artist. A request from an album page has one album.
+-- Later columns: quotas and secondary servers (M8), opting out of the fallback (M5).
 CREATE TABLE media_request (
-  id            INTEGER PRIMARY KEY,
-  media_id      INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,  -- artist (artist/albums) or album
-  request_type  TEXT NOT NULL CHECK (request_type IN ('artist','albums','album')),
-  monitor       TEXT CHECK (monitor IN ('all','future','none')),           -- artist/albums only
-  status        INTEGER NOT NULL,      -- MediaRequestStatus
-  requested_by  INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
-  modified_by   INTEGER REFERENCES user(id) ON DELETE SET NULL,
-  is_secondary  INTEGER NOT NULL DEFAULT 0,   -- Seerr is4k
-  server_id INTEGER, quality_profile_id INTEGER, metadata_profile_id INTEGER,
-  root_folder TEXT, tags TEXT,               -- Seerr encoding: CSV, 'none' = explicit empty
-  is_auto_request INTEGER NOT NULL DEFAULT 0, ignore_quota INTEGER NOT NULL DEFAULT 0,
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  media_id     INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,  -- the artist
+  monitor      TEXT CHECK (monitor IN ('all','future')),  -- NULL: only the albums in request_album
+  status       INTEGER NOT NULL,  -- MediaRequestStatus
+  requested_by INTEGER NOT NULL REFERENCES user(id) ON DELETE CASCADE,
+  modified_by  INTEGER REFERENCES user(id) ON DELETE SET NULL,
+  -- NULL: whatever the server's settings say when it is sent
+  server_id    INTEGER,
+  quality_profile_id  INTEGER,
+  metadata_profile_id INTEGER,
+  root_folder  TEXT,
+  tags         TEXT,              -- JSON array of Lidarr tag ids
   fulfillment_state TEXT NOT NULL DEFAULT 'none',
-  fulfillment_error TEXT, fulfillment_updated_at TEXT,
-  allow_fallback INTEGER NOT NULL DEFAULT 1,  -- requester/admin may opt out per request
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+  fulfillment_error TEXT,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ'))
 ) STRICT;
-CREATE INDEX request_status ON media_request(status);
-CREATE INDEX request_media  ON media_request(media_id);
-CREATE INDEX request_user   ON media_request(requested_by, created_at);
-CREATE INDEX request_fstate ON media_request(fulfillment_state);
+CREATE INDEX media_request_status ON media_request(status);
+CREATE INDEX media_request_media  ON media_request(media_id);
+CREATE INDEX media_request_user   ON media_request(requested_by);
 
 -- Seerr SeasonRequest → selected albums of an artist request
 CREATE TABLE request_album (
-  id INTEGER PRIMARY KEY,
   request_id INTEGER NOT NULL REFERENCES media_request(id) ON DELETE CASCADE,
-  album_media_id INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
-  status INTEGER NOT NULL DEFAULT 1,        -- MediaRequestStatus
-  fulfillment_state TEXT NOT NULL DEFAULT 'none',
-  created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-  UNIQUE(request_id, album_media_id)
-) STRICT;
+  media_id   INTEGER NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+  PRIMARY KEY (request_id, media_id)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX request_album_media ON request_album(media_id);
 
 -- fulfillment / downloads -------------------------------------------------------
-CREATE TABLE fulfillment_attempt (          -- audit trail per request (and album)
+CREATE TABLE fulfillment_attempt (          -- M5: audit trail per request (and album)
   id INTEGER PRIMARY KEY,
   request_id INTEGER NOT NULL REFERENCES media_request(id) ON DELETE CASCADE,
   album_media_id INTEGER REFERENCES media(id) ON DELETE CASCADE,
@@ -212,16 +192,15 @@ CREATE TABLE download_track (
 
 -- generic persisted job queue (03 §7) -------------------------------------------
 CREATE TABLE job (
-  id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL,                       -- send_to_lidarr | resolve_mbid | fallback_* | notify
-  payload TEXT NOT NULL,                    -- JSON
-  dedupe_key TEXT,                          -- e.g. "send_to_lidarr:42"
-  run_after TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, max_attempts INTEGER NOT NULL DEFAULT 8,
-  locked_until TEXT, last_error TEXT,
-  created_at TEXT NOT NULL
+  id         INTEGER PRIMARY KEY,
+  kind       TEXT NOT NULL,       -- send | push
+  request_id INTEGER REFERENCES media_request(id) ON DELETE CASCADE,
+  payload    TEXT,                -- JSON
+  run_after  INTEGER NOT NULL,    -- unix seconds
+  attempts   INTEGER NOT NULL DEFAULT 0
 ) STRICT;
-CREATE INDEX job_due ON job(run_after) WHERE locked_until IS NULL;
-CREATE UNIQUE INDEX job_dedupe ON job(dedupe_key) WHERE dedupe_key IS NOT NULL;
+CREATE INDEX job_due ON job(kind, run_after);
+CREATE UNIQUE INDEX job_send ON job(request_id) WHERE kind = 'send';
 
 -- issues -------------------------------------------------------------------------
 CREATE TABLE issue (

@@ -1,0 +1,70 @@
+/** Answers of /request and /service/lidarr. Mirrors crates/server/src/requests.rs. */
+import type { User } from '@app/hooks/useUser';
+import type { AlbumSummary, ArtistSummary } from '@app/types/music';
+import type { MediaRequestStatus, MediaStatus } from '@server/constants/media';
+
+export interface RequestMedia {
+  id: number;
+  /** For links to the artist or album page */
+  musicId: string;
+  /** Every id it has, because lists can show it under another one. */
+  musicIds: string[];
+  title: string;
+  image: string | null;
+  releaseDate: string | null;
+  status: MediaStatus;
+  needsMapping: boolean;
+}
+
+/** `all` and `future` are about the artist; `null` means only the albums. */
+export type Monitor = 'all' | 'future' | null;
+
+/** Unset ones follow the server's settings. */
+export interface RequestOptions {
+  serverId?: number | null;
+  profileId?: number | null;
+  metadataProfileId?: number | null;
+  rootFolder?: string | null;
+  tags?: number[] | null;
+}
+
+export interface MusicRequest {
+  id: number;
+  status: MediaRequestStatus;
+  monitor: Monitor;
+  artist: RequestMedia;
+  albums: RequestMedia[];
+  requestedBy: User;
+  modifiedBy: User | null;
+  fulfillmentState: 'none' | 'queued' | 'needs_mapping' | 'retrying' | 'sent';
+  fulfillmentError?: string | null;
+  options?: RequestOptions;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RequestPage {
+  pageInfo: { pages: number; pageSize: number; results: number; page: number };
+  results: MusicRequest[];
+}
+
+export type MappingCandidate =
+  | (ArtistSummary & { linked: boolean })
+  | AlbumSummary;
+
+export interface LidarrServer {
+  id: number;
+  name: string;
+  isDefault: boolean;
+  activeProfileId: number | null;
+  activeMetadataProfileId: number | null;
+  activeDirectory: string;
+  activeTags: number[];
+}
+
+export interface LidarrOptions {
+  profiles: { id: number; name: string }[];
+  metadataProfiles: { id: number; name: string }[];
+  rootFolders: { id: number; path: string }[];
+  tags: { id: number; label: string }[];
+}

@@ -6,13 +6,15 @@ use axum::{
     http::StatusCode,
     routing::get,
 };
-use cratearr_metadata::{Album, AlbumSummary, Artist, ArtistSummary, Error, MusicId, SearchPage};
-use serde::Deserialize;
+use cratearr_metadata::{Error, MusicId};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use crate::{
     AppState,
     auth::SignedIn,
     error::{ApiError, ApiResult},
+    media::add_status,
 };
 
 pub fn router() -> Router<AppState> {
@@ -52,7 +54,7 @@ async fn search(
     State(state): State<AppState>,
     _: SignedIn,
     Query(params): Query<SearchParams>,
-) -> ApiResult<Json<SearchPage>> {
+) -> ApiResult<Json<Value>> {
     // Spelling variants of the same question share one cache entry.
     let words: Vec<_> = params.query.split_whitespace().collect();
     let query = words.join(" ").to_lowercase();
@@ -60,41 +62,66 @@ async fn search(
         return Err(ApiError::bad_request("Enter 1 to 200 characters."));
     }
     let page = params.page.unwrap_or(1).clamp(1, 500);
-    Ok(Json(state.catalog.search(&query, page).await?))
+    let mut found = json!(state.catalog.search(&query, page).await?);
+    let results = found["results"].take();
+    found["results"] = with_status(&state, results).await?;
+    Ok(Json(found))
 }
 
 fn parse(id: &str) -> ApiResult<MusicId> {
     id.parse().map_err(|_| ApiError::not_found("Not found."))
 }
 
+/// Adds to one item or each of a list whether it was requested.
+async fn with_status(state: &AppState, music: impl Serialize) -> ApiResult<Value> {
+    let mut music = json!(music);
+    match &mut music {
+        Value::Array(items) => {
+            for item in items {
+                add_status(&state.db, item).await?;
+            }
+        }
+        item => add_status(&state.db, item).await?,
+    }
+    Ok(music)
+}
+
 async fn artist(
     State(state): State<AppState>,
     _: SignedIn,
     Path(id): Path<String>,
-) -> ApiResult<Json<Artist>> {
-    Ok(Json(state.catalog.artist(&parse(&id)?).await?))
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        with_status(&state, state.catalog.artist(&parse(&id)?).await?).await?,
+    ))
 }
 
 async fn artist_albums(
     State(state): State<AppState>,
     _: SignedIn,
     Path(id): Path<String>,
-) -> ApiResult<Json<Vec<AlbumSummary>>> {
-    Ok(Json(state.catalog.artist_albums(&parse(&id)?).await?))
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        with_status(&state, state.catalog.artist_albums(&parse(&id)?).await?).await?,
+    ))
 }
 
 async fn related(
     State(state): State<AppState>,
     _: SignedIn,
     Path(id): Path<String>,
-) -> ApiResult<Json<Vec<ArtistSummary>>> {
-    Ok(Json(state.catalog.related(&parse(&id)?).await?))
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        with_status(&state, state.catalog.related(&parse(&id)?).await?).await?,
+    ))
 }
 
 async fn album(
     State(state): State<AppState>,
     _: SignedIn,
     Path(id): Path<String>,
-) -> ApiResult<Json<Album>> {
-    Ok(Json(state.catalog.album(&parse(&id)?).await?))
+) -> ApiResult<Json<Value>> {
+    Ok(Json(
+        with_status(&state, state.catalog.album(&parse(&id)?).await?).await?,
+    ))
 }

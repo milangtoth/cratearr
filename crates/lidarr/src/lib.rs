@@ -2,13 +2,12 @@
 //! (https://github.com/seerr-team/seerr), server/api/servarr/{base,sonarr}.ts
 //! Copyright (c) 2020 sct and Seerr contributors. MIT License. See THIRD_PARTY_LICENSES.md.
 //!
-//! Has the connection test (M1) and search (M2). Adding and monitoring music
-//! comes in M3.
 //! Endpoint mapping: docs/02-lidarr-metadata-ytdlp.md §1.
 
 use cratearr_core::http::{self, Retry};
-use reqwest::{Client, StatusCode, Url};
+use reqwest::{Client, Method, Response, StatusCode, Url};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -20,6 +19,50 @@ pub enum Error {
     NotLidarr,
     #[error("Lidarr answered with status {0}.")]
     Status(StatusCode),
+    #[error("This is already in Lidarr.")]
+    Exists,
+    /// MusicBrainz, as Lidarr sees it, has nothing with this id.
+    #[error("Lidarr does not know this MusicBrainz id.")]
+    UnknownId,
+    /// Asking again will not help.
+    #[error("Lidarr refused: {0}")]
+    Rejected(String),
+}
+
+/// Part of a 400 answer.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+#[derive(Default)]
+struct ValidationError {
+    property_name: String,
+    error_message: String,
+    error_code: Option<String>,
+}
+
+fn rejection(body: &str) -> Error {
+    let Ok(errors) = serde_json::from_str::<Vec<ValidationError>>(body) else {
+        return Error::Status(StatusCode::BAD_REQUEST);
+    };
+    let has_code = |codes: [&str; 2]| {
+        let mut found = errors
+            .iter()
+            .filter_map(|error| error.error_code.as_deref());
+        found.any(|code| codes.contains(&code))
+    };
+    if has_code(["ArtistExistsValidator", "AlbumExistsValidator"]) {
+        Error::Exists
+    } else if errors
+        .iter()
+        .any(|error| error.property_name == "MusicbrainzId")
+    {
+        Error::UnknownId
+    } else {
+        let messages: Vec<_> = errors
+            .into_iter()
+            .map(|error| error.error_message)
+            .collect();
+        Error::Rejected(messages.join(" "))
+    }
 }
 
 pub struct Lidarr {
@@ -113,6 +156,42 @@ pub struct Image {
     pub remote_url: Option<String>,
 }
 
+/// An artist in Lidarr's library.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryArtist {
+    pub id: i64,
+    add_options: Option<Value>,
+}
+
+impl LibraryArtist {
+    /// After adding an artist, Lidarr loads the albums in the background and then
+    /// sets which are monitored. Anything changed before that is overwritten.
+    pub fn is_loading(&self) -> bool {
+        self.add_options.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryAlbum {
+    pub id: i64,
+    pub foreign_album_id: String,
+    #[serde(default)]
+    pub monitored: bool,
+}
+
+/// How to add an artist, or an album together with its artist.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewArtist {
+    pub foreign_artist_id: String,
+    pub artist_name: String,
+    pub quality_profile_id: i64,
+    pub metadata_profile_id: i64,
+    pub root_folder_path: String,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Link {
@@ -149,7 +228,30 @@ impl Lidarr {
         let response = http::send(request, self.retry)
             .await
             .map_err(Error::Unreachable)?;
+        Self::answer(response).await
+    }
+
+    async fn write<T: DeserializeOwned>(
+        &self,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<T, Error> {
+        let url = self.api.join(path).map_err(|_| Error::NotLidarr)?;
+        let request = self.http.request(method, url).json(body);
+        let request = request.header("X-Api-Key", &self.api_key);
+        let response = http::send(request, Retry::Never)
+            .await
+            .map_err(Error::Unreachable)?;
+        Self::answer(response).await
+    }
+
+    async fn answer<T: DeserializeOwned>(response: Response) -> Result<T, Error> {
         match response.status() {
+            StatusCode::BAD_REQUEST => {
+                let body = response.text().await.map_err(Error::Unreachable)?;
+                Err(rejection(&body))
+            }
             StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(Error::Unauthorized),
             // Lidarr redirects when the URL base is missing.
             status if status.is_redirection() || status == StatusCode::NOT_FOUND => {
@@ -204,6 +306,94 @@ impl Lidarr {
     /// `lidarr:<release group mbid>` looks up one album.
     pub async fn album_lookup(&self, term: &str) -> Result<Vec<Album>, Error> {
         self.query("album/lookup", &[("term", term)]).await
+    }
+
+    // Library ---------------------------------------------------------------
+
+    pub async fn artist_by_mbid(&self, mbid: &str) -> Result<Option<LibraryArtist>, Error> {
+        let found: Vec<LibraryArtist> = self.query("artist", &[("mbId", mbid)]).await?;
+        Ok(found.into_iter().next())
+    }
+
+    /// `monitor`: which albums to monitor, `all`, `future` or `none`. Starts no search.
+    pub async fn add_artist(
+        &self,
+        artist: &NewArtist,
+        monitor: &str,
+        monitor_new_items: &str,
+    ) -> Result<LibraryArtist, Error> {
+        let mut body = json!(artist);
+        body["monitored"] = json!(true);
+        body["monitorNewItems"] = json!(monitor_new_items);
+        body["addOptions"] = json!({
+            "monitor": monitor,
+            "monitored": true,
+            "searchForMissingAlbums": false,
+        });
+        self.write(Method::POST, "artist", &body).await
+    }
+
+    pub async fn albums(&self, artist_id: i64) -> Result<Vec<LibraryAlbum>, Error> {
+        self.query("album", &[("artistId", &artist_id.to_string())])
+            .await
+    }
+
+    /// Adds an album that the artist's metadata profile leaves out. The artist
+    /// must be in Lidarr already.
+    pub async fn add_album(&self, mbid: &str, artist: &NewArtist) -> Result<LibraryAlbum, Error> {
+        let body = json!({
+            "foreignAlbumId": mbid,
+            "monitored": true,
+            "addOptions": {"addType": "manual", "searchForNewAlbum": false},
+            "artist": artist,
+        });
+        self.write(Method::POST, "album", &body).await
+    }
+
+    pub async fn monitor_albums(&self, album_ids: &[i64]) -> Result<(), Error> {
+        let body = json!({"albumIds": album_ids, "monitored": true});
+        let _: Value = self.write(Method::PUT, "album/monitor", &body).await?;
+        Ok(())
+    }
+
+    /// Lidarr ignores monitored albums as long as their artist is not monitored.
+    /// `tags` are added to the ones the artist has.
+    pub async fn monitor_artist(
+        &self,
+        artist_id: i64,
+        monitor_new_items: Option<&str>,
+        tags: &[i64],
+    ) -> Result<(), Error> {
+        let mut body = json!({
+            "artistIds": [artist_id],
+            "monitored": true,
+            "tags": tags,
+            "applyTags": "add",
+        });
+        if let Some(option) = monitor_new_items {
+            body["monitorNewItems"] = json!(option);
+        }
+        let _: Value = self.write(Method::PUT, "artist/editor", &body).await?;
+        Ok(())
+    }
+
+    /// Searches the indexers for all monitored albums without files.
+    pub async fn search_artist(&self, artist_id: i64) -> Result<(), Error> {
+        let body = json!({"name": "ArtistSearch", "artistId": artist_id});
+        let _: Value = self.write(Method::POST, "command", &body).await?;
+        Ok(())
+    }
+
+    pub async fn search_albums(&self, album_ids: &[i64]) -> Result<(), Error> {
+        let body = json!({"name": "AlbumSearch", "albumIds": album_ids});
+        let _: Value = self.write(Method::POST, "command", &body).await?;
+        Ok(())
+    }
+
+    /// Returns the existing tag if there is one.
+    pub async fn create_tag(&self, label: &str) -> Result<Tag, Error> {
+        self.write(Method::POST, "tag", &json!({"label": label}))
+            .await
     }
 }
 
@@ -261,5 +451,22 @@ mod tests {
             let error = lidarr(&server, "").await.system_status().await.unwrap_err();
             assert!(error.to_string().contains(expected), "{error}");
         }
+    }
+
+    #[test]
+    fn reads_validation_errors() {
+        // Recorded from Lidarr 3.1.6
+        let exists = r#"[{"propertyName": "ForeignArtistId", "errorCode": "ArtistExistsValidator",
+            "errorMessage": "This artist has already been added."}]"#;
+        assert!(matches!(rejection(exists), Error::Exists));
+        let unknown = r#"[{"propertyName": "MusicbrainzId",
+            "errorMessage": "An album with this ID was not found"}]"#;
+        assert!(matches!(rejection(unknown), Error::UnknownId));
+        let profile = r#"[{"propertyName": "QualityProfileId",
+            "errorCode": "QualityProfileExistsValidator",
+            "errorMessage": "Quality Profile does not exist"}]"#;
+        let error = rejection(profile).to_string();
+        assert_eq!(error, "Lidarr refused: Quality Profile does not exist");
+        assert!(matches!(rejection("oops"), Error::Status(_)));
     }
 }

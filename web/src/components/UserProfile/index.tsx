@@ -1,7 +1,6 @@
 // Copied and adapted from Seerr (https://github.com/seerr-team/seerr) src/components/UserProfile/index.tsx
 // Copyright (c) 2020 sct and Seerr contributors. MIT License. See THIRD_PARTY_LICENSES.md.
 
-import ImageFader from '@app/components/Common/ImageFader';
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import PageTitle from '@app/components/Common/PageTitle';
 import ProgressCircle from '@app/components/Common/ProgressCircle';
@@ -11,19 +10,16 @@ import TmdbTitleCard from '@app/components/TitleCard/TmdbTitleCard';
 import ProfileHeader from '@app/components/UserProfile/ProfileHeader';
 import { Permission, UserType, useUser } from '@app/hooks/useUser';
 import ErrorPage from '@app/pages/_error';
+import type { RequestPage } from '@app/types/request';
 import defineMessages from '@app/utils/defineMessages';
 import { ArrowRightCircleIcon } from '@heroicons/react/24/outline';
 import type { WatchlistResponse } from '@server/interfaces/api/discoverInterfaces';
 import type {
   QuotaResponse,
-  UserRequestsResponse,
   UserWatchDataResponse,
 } from '@server/interfaces/api/userInterfaces';
-import type { MovieDetails } from '@server/models/Movie';
-import type { TvDetails } from '@server/models/Tv';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
-import { useCallback, useEffect, useState } from 'react';
 import { useIntl } from 'react-intl';
 import useSWR from 'swr';
 
@@ -43,8 +39,6 @@ const messages = defineMessages('components.UserProfile', {
     'Media added to your <PlexWatchlistSupportLink>Plex Watchlist</PlexWatchlistSupportLink> will appear here.',
 });
 
-type MediaTitle = MovieDetails | TvDetails;
-
 const UserProfile = () => {
   const intl = useIntl();
   const router = useRouter();
@@ -52,11 +46,11 @@ const UserProfile = () => {
     id: Number(router.query.userId),
   });
   const { user: currentUser, hasPermission: currentHasPermission } = useUser();
-  const [availableTitles, setAvailableTitles] = useState<
-    Record<number, MediaTitle>
-  >({});
-
-  const { data: requests, error: requestError } = useSWR<UserRequestsResponse>(
+  const {
+    data: requests,
+    error: requestError,
+    mutate: reloadRequests,
+  } = useSWR<RequestPage>(
     user &&
       (user.id === currentUser?.id ||
         currentHasPermission(
@@ -100,20 +94,6 @@ const UserProfile = () => {
       }
     );
 
-  const updateAvailableTitles = useCallback(
-    (requestId: number, mediaTitle: MediaTitle) => {
-      setAvailableTitles((titles) => ({
-        ...titles,
-        [requestId]: mediaTitle,
-      }));
-    },
-    []
-  );
-
-  useEffect(() => {
-    setAvailableTitles({});
-  }, [user?.id]);
-
   if (!user && !error) {
     return <LoadingSpinner />;
   }
@@ -132,21 +112,6 @@ const UserProfile = () => {
   return (
     <>
       <PageTitle title={user.displayName} />
-      {Object.keys(availableTitles).length > 0 && (
-        <div className="absolute -top-16 left-0 right-0 z-0 h-96">
-          <ImageFader
-            key={user.id}
-            isDarker
-            backgroundImages={Object.values(availableTitles)
-              .filter((media) => media.backdropPath)
-              .map(
-                (media) =>
-                  `https://image.tmdb.org/t/p/w1920_and_h800_multi_faces/${media.backdropPath}`
-              )
-              .slice(0, 6)}
-          />
-        </div>
-      )}
       <ProfileHeader user={user} />
       {quota &&
         (user.id === currentUser?.id ||
@@ -319,7 +284,7 @@ const UserProfile = () => {
                 <RequestCard
                   key={`request-slider-item-${request.id}`}
                   request={request}
-                  onTitleData={updateAvailableTitles}
+                  onChange={() => reloadRequests()}
                 />
               ))}
               placeholder={<RequestCard.Placeholder />}

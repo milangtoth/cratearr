@@ -16,7 +16,8 @@ use crate::{
     AppState,
     auth::{Admin, jellyfin, oidc, sign_in},
     error::{ApiError, ApiResult},
-    settings::{LidarrInstance, LoginSettings, MetadataSettings},
+    notify,
+    settings::{LidarrInstance, LoginSettings, MetadataSettings, NotificationSettings},
     users::create_owner,
 };
 
@@ -28,6 +29,14 @@ pub fn router() -> Router<AppState> {
         .route("/settings/main/regenerate", post(regenerate_api_key))
         .route("/settings/login", get(login).post(save_login))
         .route("/settings/login/test", post(test_login))
+        .route(
+            "/settings/notifications/ntfy",
+            get(notifications).post(update_notifications),
+        )
+        .route(
+            "/settings/notifications/ntfy/test",
+            post(test_notifications),
+        )
         .route("/settings/metadata", get(metadata).post(update_metadata))
         .route("/settings/lidarr", get(list_lidarr).post(add_lidarr))
         .route("/settings/lidarr/test", post(test_lidarr))
@@ -162,6 +171,32 @@ async fn update_metadata(
 ) -> ApiResult<Json<Value>> {
     state.settings.update_metadata(body).await?;
     Ok(Json(state.settings.metadata_view().await))
+}
+
+// Notifications -------------------------------------------------------------
+
+async fn notifications(State(state): State<AppState>, _: Admin) -> Json<Value> {
+    Json(state.settings.notifications_view().await)
+}
+
+async fn update_notifications(
+    State(state): State<AppState>,
+    _: Admin,
+    Json(body): Json<NotificationSettings>,
+) -> ApiResult<Json<Value>> {
+    state.settings.update_notifications(body).await?;
+    Ok(Json(state.settings.notifications_view().await))
+}
+
+/// Tries the settings in the form without saving them.
+async fn test_notifications(
+    State(state): State<AppState>,
+    _: Admin,
+    Json(body): Json<NotificationSettings>,
+) -> ApiResult<StatusCode> {
+    let settings = state.settings.checked_notifications(body).await?;
+    notify::test(&state, &settings.ntfy_url, &settings.ntfy_token).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 // Lidarr --------------------------------------------------------------------

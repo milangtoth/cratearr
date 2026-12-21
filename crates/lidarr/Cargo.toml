@@ -10,10 +10,10 @@ rust-version.workspace = true
 cratearr-core = { workspace = true }
 reqwest = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }
 tokio = { workspace = true }
 wiremock = { workspace = true }
 

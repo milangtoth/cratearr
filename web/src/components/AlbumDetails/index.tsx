@@ -4,6 +4,7 @@
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import MediaHeader from '@app/components/Common/MediaHeader';
 import { AlbumCard } from '@app/components/MusicCard';
+import RequestButton from '@app/components/RequestButton';
 import Slider from '@app/components/Slider';
 import globalMessages from '@app/i18n/globalMessages';
 import ErrorPage from '@app/pages/_error';
@@ -14,6 +15,7 @@ import {
   type Track,
 } from '@app/types/music';
 import defineMessages from '@app/utils/defineMessages';
+import { MediaStatus } from '@server/constants/media';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useIntl } from 'react-intl';
@@ -151,6 +153,12 @@ const AlbumDetails = () => {
       image={data.image}
       backdrop={data.image}
       blurBackdrop
+      status={data.status}
+      actions={
+        (data.status ?? MediaStatus.UNKNOWN) === MediaStatus.UNKNOWN && (
+          <RequestButton artist={data.artist} album={data} />
+        )
+      }
       attributes={[
         <Link key="artist" href={`/artist/${data.artist.id}`}>
           {data.artist.name}

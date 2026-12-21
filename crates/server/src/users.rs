@@ -23,6 +23,8 @@ use crate::{
         start_session,
     },
     error::{ApiError, ApiResult},
+    media::update_statuses,
+    requests,
 };
 
 /// The admin made during setup. Only they may appoint or change other admins.
@@ -64,7 +66,7 @@ impl User {
     }
 
     /// Never the whole email address, since everyone may see the display name.
-    fn display_name(&self) -> String {
+    pub fn display_name(&self) -> String {
         [&self.username, &self.jellyfin_username]
             .into_iter()
             .flatten()
@@ -125,6 +127,7 @@ pub fn router() -> Router<AppState> {
             "/user/{id}/settings/permissions",
             get(permissions).post(set_permissions),
         )
+        .route("/user/{id}/requests", get(requests))
 }
 
 async fn find(state: &AppState, id: i64) -> ApiResult<User> {
@@ -243,7 +246,12 @@ async fn list(
     .fetch_all(&state.db)
     .await?;
 
-    let results: Vec<Value> = users.iter().map(|user| user.to_view(true)).collect();
+    let mut results = Vec::with_capacity(users.len());
+    for user in &users {
+        let mut view = user.to_view(true);
+        count_requests(&state.db, user, &mut view).await?;
+        results.push(view);
+    }
     Ok(Json(json!({
         "pageInfo": {
             "pages": (total + take - 1) / take,
@@ -255,6 +263,27 @@ async fn list(
     })))
 }
 
+/// The requests on a profile page.
+async fn requests(
+    State(state): State<AppState>,
+    SignedIn(actor): SignedIn,
+    Path(id): Path<i64>,
+    Query(mut query): Query<requests::ListQuery>,
+) -> ApiResult<Json<Value>> {
+    query.requested_by = Some(id);
+    Ok(Json(requests::page(&state, &actor, query).await?))
+}
+
+async fn count_requests(db: &SqlitePool, user: &User, view: &mut Value) -> sqlx::Result<()> {
+    let count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM media_request WHERE requested_by = ?")
+            .bind(user.id)
+            .fetch_one(db)
+            .await?;
+    view["requestCount"] = json!(count);
+    Ok(())
+}
+
 async fn show(
     State(state): State<AppState>,
     SignedIn(actor): SignedIn,
@@ -262,7 +291,9 @@ async fn show(
 ) -> ApiResult<Json<Value>> {
     let user = find(&state, id).await?;
     let private = actor.id == id || actor.can(Permission::ManageUsers);
-    Ok(Json(user.to_view(private)))
+    let mut view = user.to_view(private);
+    count_requests(&state.db, &user, &mut view).await?;
+    Ok(Json(view))
 }
 
 #[derive(Deserialize)]
@@ -319,10 +350,14 @@ async fn remove(
     if !actor.may_modify(&user) {
         return Err(not_allowed());
     }
+    let mut tx = state.db.begin_with("BEGIN IMMEDIATE").await?;
+    // Takes the user's requests along.
     sqlx::query("DELETE FROM user WHERE id = ?")
         .bind(id)
-        .execute(&state.db)
+        .execute(&mut *tx)
         .await?;
+    update_statuses(&mut tx).await?;
+    tx.commit().await?;
     tracing::info!(user = id, by = actor.id, "deleted a user");
     Ok(Json(user.to_view(true)))
 }

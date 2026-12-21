@@ -49,7 +49,7 @@ lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
 - Session survives restart.
 - Argon2 hashes verified.
 
-## M2: Metadata providers, cache, search, artist and album pages
+## M2: Metadata providers, cache, search, artist and album pages ✅
 
 - Lidarr search first, then Deezer, then iTunes; Last.fm (optional key)
   for bios and tags.
@@ -66,21 +66,18 @@ lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
   previously viewed pages still render from cache.
 - No browse path calls MusicBrainz directly (asserted by a test HTTP recorder).
 
-## M3: Requests, approval, MBID resolver, sending to Lidarr
+## M3: Requests, approval, MBID resolver, sending to Lidarr ✅
 
 - Cached Lidarr profiles, root folders and tags, for when Lidarr is down.
-- Migrations: `media`, `media_request`, `request_album`, `mbid_mapping`,
-  `fulfillment_attempt`, `job`.
-- Request creation port, with every edge case from 01 §3: locks, duplicates,
-  album dedupe, permission/auto-approve, request-as, advanced options,
-  server fallback, `tagRequests`.
-- ntfy push for a new pending request.
-- Items with an MBID skip the resolver. For the rest: resolver chain (cache → Wikidata → Last.fm → [MusicBrainz] → Lidarr lookup)
-  with scoring; needs-mapping UI with candidates and paste-MBID.
-- `LidarrFulfiller` with a persisted `send_to_lidarr` job; error
-  classification (metadata-unavailable = retryable).
-- Request list/modal adapted (artist monitor modes, album checkboxes,
-  advanced options incl. metadata profile).
+- Migrations: `media`, `media_request`, `request_album`, `job`.
+- Requests for all albums, future albums or chosen albums of an artist, with the edge
+  cases from 01 §3: duplicates, album dedupe, permissions, auto-approve, request-as,
+  advanced options, server fallback, `tagRequests`.
+- ntfy push for new pending requests, and for ones that failed or need mapping.
+- MBID resolver without guessing (03 §5), and a window to choose the match.
+- Sending to Lidarr as a job that survives restarts and outages (03 §7).
+- Request window, request list, status badges, notification settings.
+- Moved: `fulfillment_attempt` to M5; secondary servers, override rules and quotas to M8.
 
 **Acceptance**:
 - Requesting an artist with "future" creates it in Lidarr with all
@@ -88,7 +85,7 @@ lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
 - A pending request reaches ntfy, and approving it adds the music to Lidarr.
 - Requesting 2 selected albums monitors exactly those (including an EP outside
   the metadata profile, via manual album add).
-- A request for an artist without a Wikidata link reaches `needs_mapping` and
+- A request for an artist without an unambiguous link reaches `needs_mapping` and
   is sent after the admin pastes an MBID.
 - With Lidarr stopped, requests go to `retrying` and are sent automatically
   when it comes back.
@@ -156,7 +153,7 @@ lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
 - Password reset links by email.
 - The remaining notification agents + templates; per-user notification settings; quotas (artist/
   album) with `QuotaDisplay`; issues + comments; blocklist; override rules;
-  network settings; logs page.
+  requests for secondary servers; network settings; logs page.
 - OpenAPI completeness pass; `/api-docs`; API key auth; generated TS client
   replaces `web/src/server-types`.
 

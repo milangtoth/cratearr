@@ -23,10 +23,11 @@ use wiremock::{
 use crate::{
     AppState, app,
     catalog::Providers,
-    config::{Config, EnvLidarr, EnvSettings},
+    config::{Config, EnvLidarr, EnvNtfy, EnvSettings},
 };
 
 mod music;
+mod requests;
 
 const LIDARR_KEY: &str = "lidarr-secret-key";
 const PASSWORD: &str = "correct horse battery";
@@ -88,6 +89,7 @@ impl Server {
             deezer: url("deezer"),
             itunes: url("itunes"),
             lastfm: url("lastfm"),
+            wikidata: url("wikidata"),
         };
         AppState::new(&config, providers).await.unwrap()
     }

@@ -4,6 +4,7 @@
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import MediaHeader from '@app/components/Common/MediaHeader';
 import { AlbumCard, ArtistCard } from '@app/components/MusicCard';
+import RequestButton from '@app/components/RequestButton';
 import Slider from '@app/components/Slider';
 import globalMessages from '@app/i18n/globalMessages';
 import ErrorPage from '@app/pages/_error';
@@ -13,7 +14,9 @@ import {
   type Artist,
   type ArtistSummary,
 } from '@app/types/music';
+import { groupAlbums, groupMessages } from '@app/utils/albumGroups';
 import defineMessages from '@app/utils/defineMessages';
+import { MediaStatus } from '@server/constants/media';
 import { useRouter } from 'next/router';
 import { useState } from 'react';
 import { useIntl } from 'react-intl';
@@ -25,12 +28,6 @@ const messages = defineMessages('components.ArtistDetails', {
   readmore: 'Read more',
   readless: 'Read less',
   biographySource: 'Biography from {source}',
-  albums: 'Albums',
-  eps: 'EPs',
-  singles: 'Singles',
-  compilations: 'Compilations',
-  live: 'Live',
-  others: 'Other Releases',
   noalbums: 'No albums found.',
   albumserror: "The albums can't be loaded right now.",
   albumcount: '{count, plural, one {# release} other {# releases}}',
@@ -38,32 +35,6 @@ const messages = defineMessages('components.ArtistDetails', {
 });
 
 const LONG_TEXT = 600;
-
-type Group = 'albums' | 'eps' | 'singles' | 'live' | 'compilations' | 'others';
-const groups: Group[] = [
-  'albums',
-  'eps',
-  'singles',
-  'live',
-  'compilations',
-  'others',
-];
-
-const groupOf = (album: AlbumSummary): Group => {
-  if (album.secondaryTypes.includes('live')) return 'live';
-  if (album.secondaryTypes.includes('compilation')) return 'compilations';
-  if (album.secondaryTypes.length > 0) return 'others';
-  switch (album.albumType) {
-    case 'album':
-      return 'albums';
-    case 'ep':
-      return 'eps';
-    case 'single':
-      return 'singles';
-    default:
-      return 'others';
-  }
-};
 
 const Biography = ({ artist }: { artist: Artist }) => {
   const intl = useIntl();
@@ -123,6 +94,11 @@ const ArtistDetails = () => {
     return <LoadingSpinner />;
   }
 
+  // Someone may want the rest of an artist that was requested in part.
+  const isOpen = ({ status }: { status?: MediaStatus }) =>
+    status === undefined || status === MediaStatus.UNKNOWN;
+  const canRequest = isOpen(data) || !albums || albums.some(isOpen);
+
   return (
     <MediaHeader
       title={data.name}
@@ -130,6 +106,8 @@ const ArtistDetails = () => {
       image={data.image}
       backdrop={data.backdrop}
       isArtist
+      status={data.status}
+      actions={canRequest && <RequestButton artist={data} />}
       attributes={[
         intl.formatMessage(messages.artist),
         albums &&
@@ -147,27 +125,22 @@ const ArtistDetails = () => {
           )}
         </p>
       )}
-      {groups.map((group) => {
-        const members = albums?.filter((album) => groupOf(album) === group);
-        return (
-          !!members?.length && (
-            <section key={group}>
-              <div className="slider-header">
-                <h2 className="slider-title">
-                  {intl.formatMessage(messages[group])}
-                </h2>
-              </div>
-              <ul className="cards-vertical">
-                {members.map((album) => (
-                  <li key={album.id}>
-                    <AlbumCard album={album} canExpand />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )
-        );
-      })}
+      {groupAlbums(albums ?? []).map(({ group, members }) => (
+        <section key={group}>
+          <div className="slider-header">
+            <h2 className="slider-title">
+              {intl.formatMessage(groupMessages[group])}
+            </h2>
+          </div>
+          <ul className="cards-vertical">
+            {members.map((album) => (
+              <li key={album.id}>
+                <AlbumCard album={album} canExpand />
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
       {!!related?.length && (
         <>
           <div className="slider-header">

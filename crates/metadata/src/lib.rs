@@ -9,6 +9,7 @@ pub mod images;
 pub mod itunes;
 pub mod lastfm;
 pub mod lidarr;
+pub mod wikidata;
 
 use std::{fmt, str::FromStr};
 

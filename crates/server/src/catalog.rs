@@ -11,20 +11,24 @@ use std::{
 };
 
 use cratearr_core::http::{Guard, Retry};
-use cratearr_lidarr::Lidarr;
+use cratearr_lidarr::{Lidarr, Profile, RootFolder, Tag};
 use cratearr_metadata::{
     Album, AlbumSummary, Artist, ArtistSummary, Error, MusicId, Result, SearchPage, Source,
     deezer::{self, Deezer},
     itunes::{self, Itunes},
     lastfm::{self, About, LastFm},
     lidarr, same_title,
+    wikidata::{self, Wikidata},
 };
 use reqwest::{Client, Url};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sqlx::SqlitePool;
 use tokio::sync::OnceCell;
 
-use crate::{auth::now, settings::Settings};
+use crate::{
+    auth::now,
+    settings::{LidarrInstance, Settings},
+};
 
 /// How long search waits for Lidarr before it asks Deezer.
 const LIDARR_PATIENCE: Duration = Duration::from_secs(3);
@@ -44,6 +48,17 @@ pub struct Providers {
     pub deezer: Url,
     pub itunes: Url,
     pub lastfm: Url,
+    pub wikidata: Url,
+}
+
+/// What a request can choose from on a Lidarr server.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LidarrOptions {
+    pub profiles: Vec<Profile>,
+    pub metadata_profiles: Vec<Profile>,
+    pub root_folders: Vec<RootFolder>,
+    pub tags: Vec<Tag>,
 }
 
 impl Default for Providers {
@@ -53,6 +68,7 @@ impl Default for Providers {
             deezer: url(deezer::URL),
             itunes: url(itunes::URL),
             lastfm: url(lastfm::URL),
+            wikidata: url(wikidata::URL),
         }
     }
 }
@@ -67,6 +83,7 @@ struct Inner {
     deezer: Deezer,
     itunes: Itunes,
     lastfm: LastFm,
+    wikidata: Wikidata,
     lidarr_guard: Guard,
     /// Requests under way, so that the same question is asked once.
     loading: Mutex<HashMap<String, Loading>>,
@@ -89,6 +106,7 @@ impl Catalog {
             deezer: Deezer::new(http.clone(), providers.deezer),
             itunes: Itunes::new(http.clone(), providers.itunes),
             lastfm: LastFm::new(http.clone(), providers.lastfm),
+            wikidata: Wikidata::new(http.clone(), providers.wikidata),
             // Lidarr has no limit of its own; this one only stops floods.
             lidarr_guard: Guard::new(20, 10.0),
             loading: Mutex::default(),
@@ -298,19 +316,45 @@ impl Catalog {
         .await
     }
 
+    pub fn wikidata(&self) -> &Wikidata {
+        &self.0.wikidata
+    }
+
+    pub async fn lidarr_options(&self, instance: &LidarrInstance) -> Result<LidarrOptions> {
+        let failed =
+            |reason: &dyn std::fmt::Display| Error::Unavailable(format!("Lidarr: {reason}"));
+        let url = instance.url().map_err(|error| failed(&error.message))?;
+        let key = format!("lidarr|options|{url}");
+        let http = self.0.http.clone();
+        let client = Lidarr::new(http, url, instance.api_key.clone(), Retry::Never);
+        self.cached(key, HOUR, async move |_| {
+            let (profiles, metadata_profiles, root_folders, tags) = tokio::try_join!(
+                client.quality_profiles(),
+                client.metadata_profiles(),
+                client.root_folders(),
+                client.tags(),
+            )
+            .map_err(|error| failed(&error))?;
+            Ok(LidarrOptions {
+                profiles,
+                metadata_profiles,
+                root_folders,
+                tags,
+            })
+        })
+        .await
+    }
+
     /// The default Lidarr server.
     async fn lidarr(&self) -> Option<Lidarr> {
-        let instances = self.0.settings.lidarr().await;
-        let instance = instances
-            .into_iter()
-            .find(|instance| instance.is_default && !instance.is_secondary)?;
+        let instance = self.0.settings.lidarr_server(None).await?;
         let url = instance.url().ok()?;
         // Someone is waiting, and there is Deezer: do not repeat a failed request.
         let http = self.0.http.clone();
         Some(Lidarr::new(http, url, instance.api_key, Retry::Never))
     }
 
-    async fn ask_lidarr<T>(&self, ask: impl AsyncFnOnce(&Lidarr) -> Result<T>) -> Result<T> {
+    pub async fn ask_lidarr<T>(&self, ask: impl AsyncFnOnce(&Lidarr) -> Result<T>) -> Result<T> {
         let unavailable = |reason: &str| Error::Unavailable(reason.into());
         let client = self.lidarr().await;
         let client = client.ok_or_else(|| unavailable("no Lidarr server is set up"))?;
