@@ -3,8 +3,8 @@
 A request manager for music, in the style of [Seerr](https://github.com/seerr-team/seerr),
 for [Lidarr](https://github.com/Lidarr/Lidarr).
 
-> **Status: early (M3).** Search, artist and album pages, requests, approval and
-> sending to Lidarr work. Showing what is available comes in M4. See the
+> **Status: early (M4).** Search, artist and album pages, requests, approval,
+> sending to Lidarr and showing what is available work. See the
 > [roadmap](docs/06-roadmap.md).
 
 ## Goals
@@ -64,6 +64,35 @@ prints a new one:
 ```bash
 docker exec cratearr cratearr reset-owner-password
 ```
+
+### Availability and the Lidarr webhook
+
+Cratearr reads Lidarr's library when it starts and every night, so music that is
+already there shows as available and can't be requested. Every 5 minutes it asks
+Lidarr what changed. To see changes at once, add a webhook in Lidarr:
+
+1. In Cratearr, open Settings → Services. Copy the *Webhook address* (an admin
+   sees it; it holds a secret token).
+2. In Lidarr, open Settings → Connect → Add → Webhook. Paste the address, set the
+   method to POST, and turn on *On Grab*, *On Release Import*, *On Upgrade*,
+   *On Rename*, *On Album Delete* and *On Artist Delete*. Press Test, then Save.
+3. Lidarr must reach the address. In one Docker network use the name of the
+   container, such as `http://cratearr:5055/api/v1/webhook/lidarr?token=…`.
+
+Badges on artists and albums:
+
+| Badge | Meaning |
+|---|---|
+| Pending | Waiting for approval |
+| Requested | Approved, and on its way to Lidarr or waiting for files |
+| Downloading 42%, Queued, Importing, Warning | Lidarr is fetching it. The bar on the card shows the progress. A warning means Lidarr has trouble; admins see why |
+| Partially available | Some tracks have files |
+| Available | All tracks have files |
+| Deleted | It was available, and its files are gone. You can request it again |
+
+A request is Completed when all its albums are available. A request for the whole
+artist completes once the artist is available; one for future albums stays approved.
+Settings → Jobs & Cache lists the background jobs and can run them now.
 
 Before the first request, choose a quality profile, metadata profile and root folder
 for your Lidarr server under Settings → Services. Requests can't be sent without them.

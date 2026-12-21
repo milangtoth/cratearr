@@ -4,6 +4,15 @@ import type { MediaStatus } from '@server/constants/media';
 
 export type MusicSource = 'lidarr' | 'deezer' | 'apple' | 'lastfm';
 
+/** Lidarr's queue for one artist or album. `message` only for request managers. */
+export interface Download {
+  /** 0 to 1 */
+  progress: number;
+  timeLeft: string | null;
+  state: 'queued' | 'downloading' | 'importing' | 'warning';
+  message: string | null;
+}
+
 export interface ArtistSummary {
   /** `mbid:<uuid>`, `deezer:<id>` or `apple:<id>` */
   id: string;
@@ -12,6 +21,7 @@ export interface ArtistSummary {
   disambiguation: string;
   /** Whether it was requested. Left out of candidates and new answers. */
   status?: MediaStatus;
+  download?: Download | null;
 }
 
 export interface AlbumSummary {
@@ -25,6 +35,7 @@ export interface AlbumSummary {
   albumType: 'album' | 'ep' | 'single' | 'other';
   secondaryTypes: string[];
   status?: MediaStatus;
+  download?: Download | null;
 }
 
 export interface Artist extends ArtistSummary {

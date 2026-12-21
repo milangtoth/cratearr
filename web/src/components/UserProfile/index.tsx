@@ -12,6 +12,7 @@ import { Permission, UserType, useUser } from '@app/hooks/useUser';
 import ErrorPage from '@app/pages/_error';
 import type { RequestPage } from '@app/types/request';
 import defineMessages from '@app/utils/defineMessages';
+import { refreshWhileBusy } from '@app/utils/downloads';
 import { ArrowRightCircleIcon } from '@heroicons/react/24/outline';
 import type { WatchlistResponse } from '@server/interfaces/api/discoverInterfaces';
 import type {
@@ -58,7 +59,8 @@ const UserProfile = () => {
           { type: 'or' }
         ))
       ? `/api/v1/user/${user?.id}/requests?take=10&skip=0`
-      : null
+      : null,
+    { refreshInterval: refreshWhileBusy }
   );
   const { data: quota } = useSWR<QuotaResponse>(
     user &&

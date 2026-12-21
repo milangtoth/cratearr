@@ -1,6 +1,6 @@
 /** Answers of /request and /service/lidarr. Mirrors crates/server/src/requests.rs. */
 import type { User } from '@app/hooks/useUser';
-import type { AlbumSummary, ArtistSummary } from '@app/types/music';
+import type { AlbumSummary, ArtistSummary, Download } from '@app/types/music';
 import type { MediaRequestStatus, MediaStatus } from '@server/constants/media';
 
 export interface RequestMedia {
@@ -13,6 +13,7 @@ export interface RequestMedia {
   image: string | null;
   releaseDate: string | null;
   status: MediaStatus;
+  download?: Download | null;
   needsMapping: boolean;
 }
 
@@ -67,4 +68,26 @@ export interface LidarrOptions {
   metadataProfiles: { id: number; name: string }[];
   rootFolders: { id: number; path: string }[];
   tags: { id: number; label: string }[];
+}
+
+/** Answers of /settings/jobs, /settings/cache and /settings/lidarr/webhook. */
+export interface Job {
+  id: string;
+  name: string;
+  interval: 'seconds' | 'minutes' | 'hours' | 'fixed';
+  schedule: string;
+  nextExecutionTime: string | null;
+  lastExecutionTime: string | null;
+  lastError: string | null;
+  running: boolean;
+}
+
+export interface CacheStats {
+  providers: { id: string; name: string; entries: number; bytes: number }[];
+  images: { files: number; bytes: number };
+}
+
+export interface WebhookInfo {
+  path: string;
+  lastReceivedAt: string | null;
 }

@@ -69,6 +69,14 @@ const artist: Artist = {
   overviewSource: 'lastfm',
   genres: ['Rock', 'Electronic'],
   deezerId: 1,
+  status: 4,
+};
+
+const download = {
+  progress: 0.42,
+  timeLeft: '00:04:12',
+  state: 'downloading' as const,
+  message: null,
 };
 
 const albumSummary: AlbumSummary = {
@@ -80,10 +88,39 @@ const albumSummary: AlbumSummary = {
   releaseDate: '2020-02-20',
   albumType: 'album',
   secondaryTypes: [],
+  status: 5,
 };
 
-const album: Album = {
-  ...albumSummary,
+// Available, downloading, partially available, deleted, a download with a warning and one nobody asked for
+const albumSummaries: AlbumSummary[] = [
+  albumSummary,
+  {
+    ...albumSummary,
+    id: 'deezer:3',
+    title: 'Second',
+    albumType: 'ep',
+    status: 3,
+    download,
+  },
+  { ...albumSummary, id: 'deezer:5', title: 'Third', status: 4 },
+  { ...albumSummary, id: 'deezer:6', title: 'Fourth', status: 7 },
+  {
+    ...albumSummary,
+    id: 'deezer:7',
+    title: 'Fifth',
+    status: 3,
+    download: {
+      progress: 0.1,
+      timeLeft: null,
+      state: 'warning',
+      message: 'No files found are eligible for import.',
+    },
+  },
+  { ...albumSummary, id: 'deezer:8', title: 'Sixth', status: undefined },
+];
+
+const albumOf = (summary: AlbumSummary): Album => ({
+  ...summary,
   source: 'deezer',
   overview: '',
   genres: ['Rock'],
@@ -95,9 +132,10 @@ const album: Album = {
     { title: 'Two', artist: 'A Guest', disc: 1, position: 2, duration: 240 },
   ],
   tracksSource: null,
-};
+});
 
 const media = {
+  download: null as typeof download | null,
   id: 1,
   musicId: artist.id,
   musicIds: [artist.id],
@@ -127,19 +165,43 @@ const request: MusicRequest = {
 };
 
 const requestPage: RequestPage = {
-  pageInfo: { pages: 1, pageSize: 10, results: 2, page: 1 },
+  pageInfo: { pages: 1, pageSize: 10, results: 3, page: 1 },
   results: [
     request,
+    {
+      ...request,
+      id: 3,
+      status: 5,
+      monitor: null,
+      artist: { ...media, status: 5 },
+      albums: [
+        {
+          ...media,
+          id: 3,
+          musicId: 'deezer:2',
+          title: 'First Example',
+          status: 5,
+        },
+      ],
+      fulfillmentState: 'sent',
+    },
     {
       ...request,
       id: 2,
       status: 2,
       monitor: null,
       albums: [
-        { ...media, id: 2, musicId: 'deezer:2', title: albumSummary.title },
+        {
+          ...media,
+          id: 2,
+          musicId: 'deezer:3',
+          title: 'Second',
+          status: 3,
+          download,
+        },
       ],
       modifiedBy: requester,
-      fulfillmentState: 'needs_mapping',
+      fulfillmentState: 'sent',
     },
   ],
 };
@@ -192,21 +254,26 @@ export const fixtures: Record<string, unknown> = {
     source: 'deezer',
     page: 1,
     totalPages: 1,
-    totalResults: 2,
+    totalResults: 7,
     results: [
       { ...artist, mediaType: 'artist' },
-      { ...albumSummary, mediaType: 'album' },
+      ...albumSummaries.map((summary) => ({
+        ...summary,
+        mediaType: 'album',
+      })),
     ],
   },
   '/api/v1/artist/deezer:1': artist,
-  '/api/v1/artist/deezer:1/albums': [
-    albumSummary,
-    { ...albumSummary, id: 'deezer:3', title: 'Second', albumType: 'ep' },
-  ],
+  '/api/v1/artist/deezer:1/albums': albumSummaries,
   '/api/v1/artist/deezer:1/related': [
     { ...artist, id: 'deezer:4', name: 'The Samples' },
   ],
-  '/api/v1/album/deezer:2': album,
+  ...Object.fromEntries(
+    albumSummaries.map((summary) => [
+      `/api/v1/album/${summary.id}`,
+      albumOf(summary),
+    ])
+  ),
   '/api/v1/blocklist': emptyPage,
   '/api/v1/user': {
     pageInfo: { pages: 1, pageSize: 10, results: 1, page: 1 },
@@ -279,11 +346,36 @@ export const fixtures: Record<string, unknown> = {
   },
   '/api/v1/user/1/settings/password': { hasPassword: true },
   '/api/v1/user/1/settings/permissions': { permissions: Permission.ADMIN },
-  '/api/v1/settings/jobs': [],
+  '/api/v1/settings/jobs': [
+    ['lidarr-scan', 'Lidarr library scan', 'fixed', '0 0 3 * * *'],
+    ['lidarr-recent-sync', 'Lidarr recent changes', 'minutes', '0 */5 * * * *'],
+    ['download-sync', 'Download sync', 'minutes', '0 * * * * *'],
+    ['availability-sync', 'Availability sync', 'fixed', '0 0 4 * * *'],
+    ['cache-clean-up', 'Cache clean-up', 'fixed', '0 0 5 * * *'],
+  ].map(([id, name, interval, schedule], index) => ({
+    id,
+    name,
+    interval,
+    schedule,
+    nextExecutionTime: new Date(
+      Date.now() + 300000 * (index + 1)
+    ).toISOString(),
+    lastExecutionTime: index === 4 ? null : '2026-12-21T03:00:00.000Z',
+    lastError: index === 1 ? 'Lidarr did not answer within 10 seconds.' : null,
+    running: index === 2,
+  })),
+  'post /api/v1/settings/jobs/lidarr-scan/run': {},
   '/api/v1/settings/cache': {
-    apiCaches: [],
-    imageCache: {},
-    dnsCache: { entries: {}, stats: {} },
+    providers: [
+      { id: 'deezer', name: 'Deezer', entries: 1204, bytes: 8421376 },
+      { id: 'lastfm', name: 'Last.fm', entries: 310, bytes: 1048576 },
+    ],
+    images: { files: 530, bytes: 73400320 },
+  },
+  'post /api/v1/settings/cache/deezer/flush': {},
+  '/api/v1/settings/lidarr/webhook': {
+    path: '/api/v1/webhook/lidarr?token=mock-token-0123456789abcdef',
+    lastReceivedAt: new Date(Date.now() - 120000).toISOString(),
   },
   '/api/v1/regions': [],
   '/api/v1/languages': [],

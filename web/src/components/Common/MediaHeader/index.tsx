@@ -3,7 +3,8 @@
 
 import CachedImage from '@app/components/Common/CachedImage';
 import PageTitle from '@app/components/Common/PageTitle';
-import StatusBadge from '@app/components/StatusBadge';
+import StatusBadge, { DownloadBar } from '@app/components/StatusBadge';
+import type { Download } from '@app/types/music';
 import { MusicalNoteIcon, UserIcon } from '@heroicons/react/24/solid';
 import { MediaStatus } from '@server/constants/media';
 import { Fragment, type ReactNode } from 'react';
@@ -20,6 +21,7 @@ interface MediaHeaderProps {
   isArtist?: boolean;
   attributes: ReactNode[];
   status?: MediaStatus;
+  download?: Download | null;
   /** Buttons */
   actions?: ReactNode;
   /** The rest of the page */
@@ -37,6 +39,7 @@ const MediaHeader = ({
   isArtist = false,
   attributes,
   status,
+  download,
   actions,
   children,
 }: MediaHeaderProps) => {
@@ -85,7 +88,12 @@ const MediaHeader = ({
         <div className="media-title">
           {status !== undefined && status !== MediaStatus.UNKNOWN && (
             <div className="media-status">
-              <StatusBadge status={status} />
+              <StatusBadge status={status} download={download} />
+              {download && (
+                <div className="mt-2 w-40">
+                  <DownloadBar download={download} />
+                </div>
+              )}
             </div>
           )}
           <h1 data-testid="media-title">

@@ -53,13 +53,13 @@ Reuse column: the Seerr file(s) copied or ported (paths relative to `_reference/
 
 | Seerr feature | Music equivalent | Milestone | Reuses |
 |---|---|---|---|
-| Radarr/Sonarr scan jobs | `lidarr-scan` (artists, albums, trackfiles → status; partial = some tracks) | M4 | P `lib/scanners/sonarr`, `baseScanner.ts` |
-| (Seerr has no *arr webhook) | **Lidarr Connect webhook receiver** (Grab, Download, AlbumDelete, ArtistDelete, failures) | M4 | new |
-| Download sync (queue progress bars) | Lidarr `/queue` + yt-dlp job progress | M4/M5 | P `lib/downloadtracker.ts`; C `DownloadBlock` |
-| Availability sync (removals) | same against Lidarr + media server | M4/M7 | P `lib/availabilitySync.ts` |
+| Radarr/Sonarr scan jobs | `lidarr-scan` (the whole library: artists, albums, statistics → status; partial = some tracks) ✅ M4 | P `lib/scanners/sonarr`, `baseScanner.ts` |
+| (Seerr has no *arr webhook) | **Lidarr Connect webhook receiver**: any event syncs its artist; Test and Health change nothing. Plus `lidarr-recent-sync` as the fallback for a missed call ✅ | M4 | new |
+| Download sync (queue progress bars) | Lidarr `/queue/details` ✅ M4, kept in memory; yt-dlp job progress in M5 | M4/M5 | P `lib/downloadtracker.ts`; C `DownloadBlock` |
+| Availability sync (removals) | same against Lidarr ✅ M4 (DELETED, can be requested again); media server in M7 | M4/M7 | P `lib/availabilitySync.ts` |
 | Plex/Jellyfin library scans | Plex/Jellyfin/Emby **music** libraries; **Navidrome/Subsonic** (`getArtists`, `getAlbumList2`, `search3`) | M7 | P `lib/scanners/{plex,jellyfin}`, `api/plexapi.ts`, `api/jellyfin.ts` |
 | "Play on Plex/Jellyfin" button | "Open in Plex/Jellyfin/Navidrome" | M7 | C `Common/PlayButton` |
-| Media manage slide-over (remove from *arr, mark available, clear data) | same for Lidarr + fallback files | M4/M5 | C `ManageSlideOver`; P `routes/media.ts` |
+| Media manage slide-over (remove from *arr, mark available, clear data) | same for Lidarr + fallback files. Not built in M4, moved to M5 | M5 | C `ManageSlideOver`; P `routes/media.ts` |
 | — | **yt-dlp fallback**: matching, review queue, downloads, tagging, Lidarr hand-off, standalone library, "Fallback (lossy)" badge | M5 | new (`crates/fallback`); C `Settings` tab pattern, `Common/Table` |
 
 ## Users, auth, settings
@@ -82,7 +82,7 @@ Reuse column: the Seerr file(s) copied or ported (paths relative to `_reference/
 | Settings → Plex / Jellyfin | Media server (Plex/Jellyfin/Emby/Navidrome) | M7 | C `SettingsPlex.tsx`, `SettingsJellyfin.tsx` |
 | Settings → Notifications (agents) | same agents (ntfy first) | M3/M8 | C `Settings/Notifications/*`; P `lib/notifications/**` |
 | Settings → Network (proxy, CSRF, trust proxy, DNS cache) | same minus DNS cache | M8 | C `Settings/SettingsNetwork` |
-| Settings → Jobs & Cache | same (cron edit, run now, cache stats/flush) | M4 | C `Settings/SettingsJobsCache`; P `routes/settings/index.ts#jobs` |
+| Settings → Jobs & Cache | run now, cache stats and flush ✅. Schedules are fixed and shown in words; editing them is not planned | M4 | C `Settings/SettingsJobsCache`; P `routes/settings/index.ts#jobs` |
 | Settings → Logs | same (tail of `/data/logs`) | M8 | C `Settings/SettingsLogs` |
 | Settings → About | same | M0/M1 | C `Settings/SettingsAbout` |
 

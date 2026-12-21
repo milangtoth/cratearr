@@ -1,10 +1,17 @@
 //! Artists and albums that somebody requested. One row can carry the ids of
 //! several sources.
 
+use std::collections::HashMap;
+
 use cratearr_core::{MediaStatus, MediaType};
-use cratearr_metadata::{AlbumSummary, Artist, MusicId};
+use cratearr_metadata::{AlbumSummary, Artist, ArtistRef, MusicId};
 use serde_json::{Value, json};
 use sqlx::{FromRow, SqliteConnection, SqlitePool};
+
+use crate::{
+    downloads::Downloads,
+    resolve::{Wanted, same_album},
+};
 
 #[derive(Debug, Clone, FromRow)]
 pub struct Media {
@@ -17,6 +24,8 @@ pub struct Media {
     pub deezer_id: Option<i64>,
     pub apple_id: Option<i64>,
     pub status: i64,
+    pub server_id: Option<i64>,
+    pub lidarr_id: Option<i64>,
 }
 
 #[derive(Default)]
@@ -36,6 +45,20 @@ impl From<&MusicId> for Ids {
         }
         ids
     }
+}
+
+/// An artist or album as Lidarr lists it.
+pub struct LibraryRow<'a> {
+    pub kind: MediaType,
+    pub mbid: &'a str,
+    pub deezer: Option<i64>,
+    pub title: &'a str,
+    /// The artist's row, for an album
+    pub parent: Option<i64>,
+    pub release_date: Option<&'a str>,
+    pub album_type: Option<&'a str>,
+    pub server_id: i64,
+    pub lidarr_id: i64,
 }
 
 fn kind_name(kind: MediaType) -> &'static str {
@@ -131,6 +154,38 @@ impl Media {
         .bind(title)
         .bind(image)
         .bind(id)
+        .fetch_one(conn)
+        .await
+    }
+
+    /// A row from Lidarr's library, merged with what requests made of it.
+    pub async fn save_library(
+        conn: &mut SqliteConnection,
+        row: &LibraryRow<'_>,
+    ) -> sqlx::Result<Self> {
+        let ids = Ids {
+            mbid: Some(row.mbid.to_owned()),
+            ..Ids::default()
+        };
+        let saved = Self::save(conn, row.kind, ids, row.title, None).await?;
+        // Not used to find the row: several artists can share a Deezer page, so
+        // it must not decide a match that waits for the resolver or a person.
+        let deezer = Ids {
+            deezer: row.deezer,
+            ..Ids::default()
+        };
+        add_ids(conn, saved.id, &deezer).await?;
+        sqlx::query_as(
+            "UPDATE media SET artist_id = coalesce(?, artist_id),
+               release_date = coalesce(?, release_date), album_type = coalesce(?, album_type),
+               server_id = ?, lidarr_id = ? WHERE id = ? RETURNING *",
+        )
+        .bind(row.parent)
+        .bind(row.release_date)
+        .bind(row.album_type)
+        .bind(row.server_id)
+        .bind(row.lidarr_id)
+        .bind(saved.id)
         .fetch_one(conn)
         .await
     }
@@ -237,7 +292,7 @@ pub async fn set_mbid(conn: &mut SqliteConnection, id: i64, mbid: &str) -> sqlx:
 }
 
 /// Derives "requested" and "processing" from the requests. What is in the
-/// library (from M4 on) stays as it is.
+/// library stays as it is, and so does "deleted" until somebody asks again.
 pub async fn update_statuses(conn: &mut SqliteConnection) -> sqlx::Result<()> {
     sqlx::query(
         "WITH open AS (
@@ -246,64 +301,229 @@ pub async fn update_statuses(conn: &mut SqliteConnection) -> sqlx::Result<()> {
            SELECT a.media_id, r.status FROM request_album a
              JOIN media_request r ON r.id = a.request_id WHERE r.status IN (1, 2)
          ), new AS (
-           SELECT m.id, coalesce((SELECT max(status) + 1 FROM open WHERE media_id = m.id), 1) AS status
+           SELECT m.id, coalesce((SELECT max(status) + 1 FROM open WHERE media_id = m.id),
+                                 CASE WHEN m.status = 7 THEN 7 ELSE 1 END) AS status
            FROM media m
          )
          UPDATE media SET status = new.status FROM new
-         WHERE new.id = media.id AND media.status IN (1, 2, 3) AND media.status <> new.status",
+         WHERE new.id = media.id AND media.status IN (1, 2, 3, 7) AND media.status <> new.status",
     )
     .execute(conn)
     .await?;
     Ok(())
 }
 
+/// What a page shows of an artist or album.
+#[derive(Debug, Clone, Copy)]
+pub struct Found {
+    pub status: i64,
+    pub server_id: Option<i64>,
+    pub lidarr_id: Option<i64>,
+}
+
+/// The albums of artists in the library, by the artist's id on the page.
+pub type Library = HashMap<String, Vec<Media>>;
+
+fn summary(album: &Media, artist: &ArtistRef) -> AlbumSummary {
+    AlbumSummary {
+        id: album.music_id(),
+        title: album.title.clone(),
+        artist: artist.clone(),
+        image: None,
+        disambiguation: String::new(),
+        release_date: album.release_date.clone(),
+        album_type: album.album_type.clone().unwrap_or_default(),
+        secondary_types: vec![],
+    }
+}
+
+/// The album of the library that has this title and belongs to the artist
+/// with these ids. Lidarr's rows have MusicBrainz ids and pages have Deezer
+/// ones, so only the title can tell, by the resolver's strict rule.
+async fn library_twin(
+    db: impl sqlx::SqliteExecutor<'_>,
+    library: &mut Library,
+    artist: &Ids,
+    key: &str,
+    wanted: (&str, Option<&str>, &str),
+) -> sqlx::Result<Option<Media>> {
+    if !library.contains_key(key) {
+        let albums = sqlx::query_as(
+            "SELECT a.* FROM media a JOIN media r ON r.id = a.artist_id
+             WHERE a.media_type = 'album' AND a.mbid IS NOT NULL AND a.server_id IS NOT NULL
+               AND r.media_type = 'artist' AND (r.mbid = ? OR r.deezer_id = ? OR r.apple_id = ?)",
+        )
+        .bind(&artist.mbid)
+        .bind(artist.deezer)
+        .bind(artist.apple)
+        .fetch_all(db)
+        .await?;
+        library.insert(key.to_owned(), albums);
+    }
+    let rows = &library[key];
+    let by = ArtistRef {
+        id: key.to_owned(),
+        name: String::new(),
+    };
+    let summaries: Vec<AlbumSummary> = rows.iter().map(|row| summary(row, &by)).collect();
+    let (title, release_date, album_type) = wanted;
+    let wanted = Wanted {
+        artist: &by,
+        title,
+        release_date,
+        album_type,
+    };
+    let same = same_album(&wanted, &summaries).map(|same| same.id.clone());
+    Ok(same.and_then(|id| rows.iter().find(|row| row.music_id() == id).cloned()))
+}
+
+/// The library's album that an album from a request or a page is.
+pub async fn twin_of(
+    db: impl sqlx::SqliteExecutor<'_>,
+    library: &mut Library,
+    artist_id: &str,
+    album: &Media,
+) -> sqlx::Result<Option<Media>> {
+    let Ok(id) = artist_id.parse::<MusicId>() else {
+        return Ok(None);
+    };
+    let ids = Ids::from(&id);
+    let wanted = (
+        album.title.as_str(),
+        album.release_date.as_deref(),
+        album.album_type.as_deref().unwrap_or_default(),
+    );
+    library_twin(db, library, &ids, artist_id, wanted).await
+}
+
 /// The status of an artist or album on a page. An album also counts as requested
 /// when somebody requested everything by its artist.
-async fn status(db: &SqlitePool, kind: MediaType, ids: &Ids, artist: &Ids) -> sqlx::Result<i64> {
-    let own: Option<i64> = sqlx::query_scalar(
-        "SELECT max(status) FROM media
-         WHERE media_type = ? AND (mbid = ? OR deezer_id = ? OR apple_id = ?)",
+async fn status(
+    db: &SqlitePool,
+    library: &mut Library,
+    kind: MediaType,
+    ids: &Ids,
+    item: &Value,
+) -> sqlx::Result<Found> {
+    let own: Option<Found> = sqlx::query_as::<_, (i64, Option<i64>, Option<i64>)>(
+        "SELECT status, server_id, lidarr_id FROM media
+         WHERE media_type = ? AND (mbid = ? OR deezer_id = ? OR apple_id = ?)
+         ORDER BY status DESC LIMIT 1",
     )
     .bind(kind_name(kind))
     .bind(&ids.mbid)
     .bind(ids.deezer)
     .bind(ids.apple)
+    .fetch_optional(db)
+    .await?
+    .map(|(status, server_id, lidarr_id)| Found {
+        status,
+        server_id,
+        lidarr_id,
+    });
+    let unknown = MediaStatus::Unknown as i64;
+    // Not requested or in the library, but Lidarr may be downloading it
+    let none = Found {
+        status: unknown,
+        server_id: own.and_then(|own| own.server_id),
+        lidarr_id: own.and_then(|own| own.lidarr_id),
+    };
+    if let Some(found) = own.filter(|found| found.status != unknown) {
+        return Ok(found);
+    }
+    if kind == MediaType::Artist {
+        return Ok(none);
+    }
+    let artist_text = item["artist"]["id"].as_str().unwrap_or_default();
+    let artist: Ids = artist_text
+        .parse::<MusicId>()
+        .map(|id| Ids::from(&id))
+        .unwrap_or_default();
+    // Not in the library under its own id: maybe under the MusicBrainz id.
+    let wanted = (
+        item["title"].as_str().unwrap_or_default(),
+        item["releaseDate"].as_str(),
+        item["albumType"].as_str().unwrap_or_default(),
+    );
+    if let Some(twin) = library_twin(db, library, &artist, artist_text, wanted).await? {
+        return Ok(Found {
+            status: twin.status,
+            server_id: twin.server_id,
+            lidarr_id: twin.lidarr_id,
+        });
+    }
+    let by_artist: Option<i64> = sqlx::query_scalar(
+        "SELECT max(r.status) + 1 FROM media_request r JOIN media m ON m.id = r.media_id
+         WHERE r.monitor = 'all' AND r.status IN (1, 2) AND m.media_type = 'artist'
+           AND (m.mbid = ? OR m.deezer_id = ? OR m.apple_id = ?)",
+    )
+    .bind(&artist.mbid)
+    .bind(artist.deezer)
+    .bind(artist.apple)
     .fetch_one(db)
     .await?;
-    let unknown = MediaStatus::Unknown as i64;
-    match own.filter(|status| *status != unknown) {
-        Some(status) => Ok(status),
-        None if kind == MediaType::Artist => Ok(unknown),
-        None => {
-            let by_artist: Option<i64> = sqlx::query_scalar(
-                "SELECT max(r.status) + 1 FROM media_request r JOIN media m ON m.id = r.media_id
-                 WHERE r.monitor = 'all' AND r.status IN (1, 2) AND m.media_type = 'artist'
-                   AND (m.mbid = ? OR m.deezer_id = ? OR m.apple_id = ?)",
-            )
-            .bind(&artist.mbid)
-            .bind(artist.deezer)
-            .bind(artist.apple)
-            .fetch_one(db)
-            .await?;
-            Ok(by_artist.unwrap_or(unknown))
-        }
-    }
+    Ok(Found {
+        status: by_artist.unwrap_or(unknown),
+        ..none
+    })
 }
 
-/// Adds `status` to an artist or album from the catalog.
-pub async fn add_status(db: &SqlitePool, item: &mut Value) -> sqlx::Result<()> {
-    let ids = |id: &Value| -> Ids {
-        let id = id.as_str().and_then(|id| id.parse::<MusicId>().ok());
-        id.as_ref().map(Ids::from).unwrap_or_default()
-    };
-    let mut own = ids(&item["id"]);
-    let kind = if item.get("artist").is_some() {
-        MediaType::Album
-    } else {
-        own.deezer = own.deezer.or(item["deezerId"].as_i64());
-        MediaType::Artist
-    };
-    let status = status(db, kind, &own, &ids(&item["artist"]["id"])).await?;
-    item["status"] = json!(status);
-    Ok(())
+/// Who is asking, and what the page already looked up.
+pub struct Viewer<'a> {
+    pub db: &'a SqlitePool,
+    pub downloads: &'a Downloads,
+    /// May see why a download has trouble
+    pub manages: bool,
+    pub library: Library,
+}
+
+impl<'a> Viewer<'a> {
+    pub fn new(db: &'a SqlitePool, downloads: &'a Downloads, manages: bool) -> Self {
+        Self {
+            db,
+            downloads,
+            manages,
+            library: Library::new(),
+        }
+    }
+
+    /// Adds `status` and `download` to an artist or album from the catalog.
+    pub async fn add_status(&mut self, item: &mut Value) -> sqlx::Result<()> {
+        let ids = |id: &Value| -> Ids {
+            let id = id.as_str().and_then(|id| id.parse::<MusicId>().ok());
+            id.as_ref().map(Ids::from).unwrap_or_default()
+        };
+        let mut own = ids(&item["id"]);
+        let kind = if item.get("artist").is_some() {
+            MediaType::Album
+        } else {
+            own.deezer = own.deezer.or(item["deezerId"].as_i64());
+            MediaType::Artist
+        };
+        let found = status(self.db, &mut self.library, kind, &own, item).await?;
+        item["status"] = json!(found.status);
+        item["download"] = self.download(kind, found);
+        Ok(())
+    }
+
+    fn download(&self, kind: MediaType, found: Found) -> Value {
+        let (Some(server), Some(id)) = (found.server_id, found.lidarr_id) else {
+            return Value::Null;
+        };
+        let download = match kind {
+            MediaType::Album => self.downloads.album(server, id),
+            MediaType::Artist => self.downloads.artist(server, id),
+        };
+        download.map_or(Value::Null, |download| download.to_view(self.manages))
+    }
+
+    /// Adds `download` to a media row's view, as `to_view` made it.
+    pub fn add_download(&self, kind: MediaType, media: &Media, view: &mut Value) {
+        let found = Found {
+            status: media.status,
+            server_id: media.server_id,
+            lidarr_id: media.lidarr_id,
+        };
+        view["download"] = self.download(kind, found);
+    }
 }

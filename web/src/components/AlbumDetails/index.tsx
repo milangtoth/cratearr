@@ -15,7 +15,7 @@ import {
   type Track,
 } from '@app/types/music';
 import defineMessages from '@app/utils/defineMessages';
-import { MediaStatus } from '@server/constants/media';
+import { isOpen, refreshWhileBusy } from '@app/utils/downloads';
 import Link from 'next/link';
 import { useRouter } from 'next/router';
 import { useIntl } from 'react-intl';
@@ -101,10 +101,12 @@ const AlbumDetails = () => {
   const intl = useIntl();
   const router = useRouter();
   const { data, error } = useSWR<Album>(
-    `/api/v1/album/${router.query.albumId}`
+    `/api/v1/album/${router.query.albumId}`,
+    { refreshInterval: refreshWhileBusy }
   );
   const { data: discography } = useSWR<AlbumSummary[]>(
-    data ? `/api/v1/artist/${data.artist.id}/albums` : null
+    data ? `/api/v1/artist/${data.artist.id}/albums` : null,
+    { refreshInterval: refreshWhileBusy }
   );
 
   if (error && !data) {
@@ -154,10 +156,9 @@ const AlbumDetails = () => {
       backdrop={data.image}
       blurBackdrop
       status={data.status}
+      download={data.download}
       actions={
-        (data.status ?? MediaStatus.UNKNOWN) === MediaStatus.UNKNOWN && (
-          <RequestButton artist={data.artist} album={data} />
-        )
+        isOpen(data) && <RequestButton artist={data.artist} album={data} />
       }
       attributes={[
         <Link key="artist" href={`/artist/${data.artist.id}`}>

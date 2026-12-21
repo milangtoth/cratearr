@@ -12,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use cratearr_core::{MediaRequestStatus, MediaStatus, Permission};
+use cratearr_core::{MediaRequestStatus, MediaStatus, MediaType, Permission};
 use cratearr_metadata::{AlbumSummary, Artist, ArtistRef, Error as MetadataError, MusicId};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -23,7 +23,7 @@ use crate::{
     auth::SignedIn,
     error::{ApiError, ApiResult},
     jobs,
-    media::{Media, set_mbid, update_statuses},
+    media::{Library, Media, Viewer, set_mbid, twin_of, update_statuses},
     notify::{self, Message},
     resolve::Candidate,
     users::User,
@@ -92,12 +92,23 @@ impl Request {
         serde_json::from_str(self.tags.as_deref()?).ok()
     }
 
-    async fn to_view(&self, db: &SqlitePool, viewer: &User) -> ApiResult<Value> {
+    async fn to_view(&self, state: &AppState, viewer: &User) -> ApiResult<Value> {
+        let db = &state.db;
         let mut conn = db.acquire().await?;
         let artist = Media::find(&mut conn, self.media_id).await?;
         let albums = self.albums(&mut conn).await?;
         drop(conn);
-        let albums: Vec<_> = albums.iter().map(Media::to_view).collect();
+        let lookup = Viewer::new(db, &state.downloads, manages(viewer));
+        let mut artist_view = artist.to_view();
+        lookup.add_download(MediaType::Artist, &artist, &mut artist_view);
+        let albums: Vec<_> = albums
+            .iter()
+            .map(|album| {
+                let mut view = album.to_view();
+                lookup.add_download(MediaType::Album, album, &mut view);
+                view
+            })
+            .collect();
         let user = async |id: Option<i64>| -> ApiResult<Value> {
             let Some(id) = id else { return Ok(Value::Null) };
             let user = User::find(db, id).await?;
@@ -107,7 +118,7 @@ impl Request {
             "id": self.id,
             "status": self.status,
             "monitor": self.monitor,
-            "artist": artist.to_view(),
+            "artist": artist_view,
             "albums": albums,
             "requestedBy": user(Some(self.requested_by)).await?,
             "modifiedBy": user(self.modified_by).await?,
@@ -311,8 +322,19 @@ async fn save_wish(
         return Err(requested());
     }
     let mut albums = Vec::new();
+    let mut library = Library::new();
+    let artist_key = wish.artist_id.to_string();
     for (id, album) in &wish.albums {
         let album = Media::save_album(conn, id, &artist, album).await?;
+        // Music that the library has under its MusicBrainz id can't be requested.
+        let twin = twin_of(&mut *conn, &mut library, &artist_key, &album).await?;
+        if twin.is_some_and(|twin| {
+            [MediaStatus::PartiallyAvailable, MediaStatus::Available]
+                .iter()
+                .any(|status| *status as i64 == twin.status)
+        }) {
+            continue;
+        }
         let open: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM request_album a JOIN media_request r ON r.id = a.request_id
              WHERE a.media_id = ? AND r.status IN (1, 2) AND r.id <> ?)",
@@ -411,7 +433,7 @@ async fn create(
         approved,
         "new request"
     );
-    let view = request.to_view(&state.db, &actor).await?;
+    let view = request.to_view(&state, &actor).await?;
     Ok((StatusCode::CREATED, Json(view)).into_response())
 }
 
@@ -474,7 +496,7 @@ async fn edit(
     save_albums(&mut tx, id, &albums).await?;
     update_statuses(&mut tx).await?;
     tx.commit().await?;
-    Ok(Json(request.to_view(&state.db, &actor).await?))
+    Ok(Json(request.to_view(&state, &actor).await?))
 }
 
 // Decide --------------------------------------------------------------------
@@ -515,7 +537,7 @@ async fn decide(
     tx.commit().await?;
     state.wake.all();
     tracing::info!(request = id, by = actor.id, status, "changed a request");
-    Ok(Json(request.to_view(&state.db, actor).await?))
+    Ok(Json(request.to_view(state, actor).await?))
 }
 
 async fn approve(
@@ -672,7 +694,7 @@ async fn map(
     if is_ready && request.status == APPROVED && request.fulfillment_state != "sent" {
         return decide(&state, &actor, id, APPROVED, "status = 2").await;
     }
-    Ok(Json(request.to_view(&state.db, &actor).await?))
+    Ok(Json(request.to_view(&state, &actor).await?))
 }
 
 // Read ----------------------------------------------------------------------
@@ -756,7 +778,7 @@ pub async fn page(state: &AppState, actor: &User, query: ListQuery) -> ApiResult
     .await?;
     let mut results = Vec::with_capacity(requests.len());
     for request in requests {
-        results.push(request.to_view(&state.db, actor).await?);
+        results.push(request.to_view(state, actor).await?);
     }
     Ok(json!({
         "pageInfo": {
@@ -776,7 +798,7 @@ async fn show(
 ) -> ApiResult<Json<Value>> {
     let request = find(&state, id).await?;
     require(sees_all(&actor) || request.requested_by == actor.id)?;
-    Ok(Json(request.to_view(&state.db, &actor).await?))
+    Ok(Json(request.to_view(&state, &actor).await?))
 }
 
 async fn count(State(state): State<AppState>, SignedIn(actor): SignedIn) -> ApiResult<Json<Value>> {

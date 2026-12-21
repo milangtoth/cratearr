@@ -99,6 +99,14 @@ pub async fn run(state: &AppState, request_id: i64) -> anyhow::Result<Outcome> {
     .execute(&mut *tx)
     .await?;
     if changed.rows_affected() == 1 {
+        if fulfillment == "sent" && request.monitor.as_deref() == Some("all") {
+            // More albums are monitored now. "Available" was about the ones
+            // before, and would complete this request at once.
+            sqlx::query("UPDATE media SET status = 4 WHERE id = ? AND status = 5")
+                .bind(request.media_id)
+                .execute(&mut *tx)
+                .await?;
+        }
         update_statuses(&mut tx).await?;
         let problem = match fulfillment {
             "needs_mapping" => Some("Needs mapping"),

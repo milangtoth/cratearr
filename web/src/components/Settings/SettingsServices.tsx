@@ -7,9 +7,11 @@ import Button from '@app/components/Common/Button';
 import LoadingSpinner from '@app/components/Common/LoadingSpinner';
 import Modal from '@app/components/Common/Modal';
 import PageTitle from '@app/components/Common/PageTitle';
+import CopyButton from '@app/components/Settings/CopyButton';
 import LidarrModal from '@app/components/Settings/LidarrModal';
 import useToasts from '@app/hooks/useToasts';
 import globalMessages from '@app/i18n/globalMessages';
+import type { WebhookInfo } from '@app/types/request';
 import defineMessages from '@app/utils/defineMessages';
 import { Transition } from '@headlessui/react';
 import {
@@ -21,7 +23,7 @@ import {
 import type { LidarrSettings } from '@server/lib/settings';
 import axios from 'axios';
 import { Fragment, useState } from 'react';
-import { useIntl } from 'react-intl';
+import { FormattedRelativeTime, useIntl } from 'react-intl';
 import useSWR, { mutate } from 'swr';
 
 const messages = defineMessages('components.Settings', {
@@ -41,6 +43,20 @@ const messages = defineMessages('components.Settings', {
   noDefaultLidarr:
     'Mark a Lidarr server that is not secondary as the default. Without one, requests cannot be processed.',
   deleteServer: 'Delete {serverType} Server',
+  webhook: 'Lidarr Webhook',
+  webhookDescription:
+    'Lidarr tells Cratearr when music is grabbed, imported or deleted, so statuses change at once. Without it, Cratearr still checks every few minutes.',
+  webhookAddress: 'Webhook address',
+  webhookCopied: 'Webhook address copied.',
+  webhookSteps:
+    'In Lidarr, go to Settings > Connect, add a Webhook and paste the address. Set the method to POST and turn on: On Grab, On Release Import, On Upgrade, On Rename, On Album Delete and On Artist Delete.',
+  webhookReach:
+    'Lidarr must be able to reach this address. Inside one Docker network that is e.g. <code>http://cratearr:5055</code> instead of the address you use in the browser.',
+  webhookSecret:
+    'The address holds a secret token. Anyone who has it can send events to Cratearr, so keep it private.',
+  webhookReceived: 'Last received',
+  webhookNever: 'Never',
+  webhookError: "The webhook address can't be loaded right now.",
 });
 
 /** Used by the override rules, which come back in M8. */
@@ -163,6 +179,90 @@ const ServerInstance = ({ server, onEdit, onDelete }: ServerInstanceProps) => {
   );
 };
 
+const WebhookSection = () => {
+  const intl = useIntl();
+  const { data, error } = useSWR<WebhookInfo>(
+    '/api/v1/settings/lidarr/webhook',
+    { refreshInterval: 30000 }
+  );
+  const address = data ? `${window.location.origin}${data.path}` : '';
+
+  return (
+    <div className="mt-10" data-testid="lidarr-webhook">
+      <div className="mb-6">
+        <h3 className="heading">{intl.formatMessage(messages.webhook)}</h3>
+        <p className="description">
+          {intl.formatMessage(messages.webhookDescription)}
+        </p>
+      </div>
+      <div className="section max-w-6xl">
+        {!data && !error && <LoadingSpinner />}
+        {error && !data && (
+          <p className="text-gray-400">
+            {intl.formatMessage(messages.webhookError)}
+          </p>
+        )}
+        {data && (
+          <>
+            <div className="form-row">
+              <label htmlFor="webhookAddress" className="text-label">
+                {intl.formatMessage(messages.webhookAddress)}
+              </label>
+              <div className="form-input-area">
+                <div className="form-input-field">
+                  <input
+                    id="webhookAddress"
+                    type="text"
+                    className="rounded-l-only"
+                    value={address}
+                    readOnly
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <CopyButton
+                    textToCopy={address}
+                    toastMessage={intl.formatMessage(messages.webhookCopied)}
+                    key={address}
+                  />
+                </div>
+              </div>
+            </div>
+            <div className="mt-4 space-y-2 text-sm text-gray-300">
+              <p>{intl.formatMessage(messages.webhookSteps)}</p>
+              <p>
+                {intl.formatMessage(messages.webhookReach, {
+                  code: (msg: React.ReactNode) => (
+                    <code className="bg-gray-800/50">{msg}</code>
+                  ),
+                })}
+              </p>
+              <p className="text-yellow-300">
+                {intl.formatMessage(messages.webhookSecret)}
+              </p>
+              <p>
+                <span className="font-bold">
+                  {intl.formatMessage(messages.webhookReceived)}:
+                </span>{' '}
+                {data.lastReceivedAt ? (
+                  <FormattedRelativeTime
+                    value={Math.floor(
+                      (new Date(data.lastReceivedAt).getTime() - Date.now()) /
+                        1000
+                    )}
+                    updateIntervalInSeconds={1}
+                    numeric="auto"
+                  />
+                ) : (
+                  intl.formatMessage(messages.webhookNever)
+                )}
+              </p>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
 const SettingsServices = () => {
   const intl = useIntl();
   const { addToast } = useToasts();
@@ -275,6 +375,7 @@ const SettingsServices = () => {
           </>
         )}
       </div>
+      <WebhookSection />
     </>
   );
 };

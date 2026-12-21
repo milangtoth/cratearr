@@ -3,17 +3,28 @@
 
 import CachedImage from '@app/components/Common/CachedImage';
 import StatusBadgeMini from '@app/components/Common/StatusBadgeMini';
-import type { AlbumSummary, ArtistSummary } from '@app/types/music';
+import { DownloadBar, useDownloadText } from '@app/components/StatusBadge';
+import globalMessages from '@app/i18n/globalMessages';
+import type { AlbumSummary, ArtistSummary, Download } from '@app/types/music';
 import defineMessages from '@app/utils/defineMessages';
 import { MusicalNoteIcon, UserIcon } from '@heroicons/react/24/solid';
 import { MediaStatus } from '@server/constants/media';
 import Link from 'next/link';
 import { useState } from 'react';
-import { useIntl } from 'react-intl';
+import { useIntl, type MessageDescriptor } from 'react-intl';
 
 const messages = defineMessages('components.MusicCard', {
   artist: 'Artist',
 });
+
+const statusMessages: Partial<Record<MediaStatus, MessageDescriptor>> = {
+  [MediaStatus.AVAILABLE]: globalMessages.available,
+  [MediaStatus.PARTIALLY_AVAILABLE]: globalMessages.partiallyavailable,
+  [MediaStatus.DELETED]: globalMessages.deleted,
+  [MediaStatus.PROCESSING]: globalMessages.requested,
+  [MediaStatus.PENDING]: globalMessages.pending,
+  [MediaStatus.BLOCKLISTED]: globalMessages.blocklisted,
+};
 
 interface CardProps {
   href: string;
@@ -21,6 +32,7 @@ interface CardProps {
   subtitle: string;
   image: string | null;
   status?: MediaStatus;
+  download?: Download | null;
   round?: boolean;
   /** Fill the grid cell instead of using a slider's fixed width. */
   canExpand?: boolean;
@@ -32,10 +44,17 @@ const Card = ({
   subtitle,
   image,
   status,
+  download,
   round = false,
   canExpand = false,
 }: CardProps) => {
   const [failed, setFailed] = useState(false);
+  const intl = useIntl();
+  const downloadText = useDownloadText();
+  const statusMessage = status && statusMessages[status];
+  const statusLabel = download
+    ? downloadText(download)
+    : statusMessage && intl.formatMessage(statusMessage);
   const Icon = round ? UserIcon : MusicalNoteIcon;
 
   return (
@@ -66,12 +85,18 @@ const Card = ({
       </div>
       {status !== undefined && status !== MediaStatus.UNKNOWN && (
         <div className="absolute right-3 top-3">
-          <StatusBadgeMini status={status} />
+          <StatusBadgeMini status={status} inProgress={!!download} />
         </div>
       )}
       <div className={`px-1 pt-2 ${round ? 'text-center' : ''}`}>
         <div className="truncate text-sm font-bold">{title}</div>
         <div className="h-5 truncate text-sm text-gray-400">{subtitle}</div>
+        {download && (
+          <div className="mt-1">
+            <DownloadBar download={download} />
+          </div>
+        )}
+        {statusLabel && <span className="sr-only">{statusLabel}</span>}
       </div>
     </Link>
   );
@@ -92,6 +117,7 @@ export const ArtistCard = ({
       subtitle={artist.disambiguation || intl.formatMessage(messages.artist)}
       image={artist.image}
       status={artist.status}
+      download={artist.download}
       round
       canExpand={canExpand}
     />
@@ -115,6 +141,7 @@ export const AlbumCard = ({
       .join(' · ')}
     image={album.image}
     status={album.status}
+    download={album.download}
     canExpand={canExpand}
   />
 );

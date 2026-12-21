@@ -88,11 +88,13 @@ CREATE TABLE user_push_subscription (
 CREATE TABLE settings (
   section    TEXT PRIMARY KEY,   -- main | login | metadata | notifications | lidarr | internal
   value      TEXT NOT NULL,      -- JSON; values from environment variables are never stored
+                                 -- `internal` holds the API key, session secret and, from M4, the Lidarr webhook token
   updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ'))
 ) STRICT;
 
 -- media ------------------------------------------------------------------------
--- M4 adds the slug for links; M5 quality and the lossy flag; M7 media server ids.
+-- The slug for links is not built yet; M5 adds quality and the lossy flag, M7 media server ids.
+-- Since M4 the Lidarr sync fills server_id and lidarr_id and creates rows for all music in the library.
 CREATE TABLE media (
   id           INTEGER PRIMARY KEY,
   media_type   TEXT NOT NULL CHECK (media_type IN ('artist','album')),
@@ -114,6 +116,7 @@ CREATE UNIQUE INDEX media_mbid   ON media(media_type, mbid)      WHERE mbid IS N
 CREATE UNIQUE INDEX media_deezer ON media(media_type, deezer_id) WHERE deezer_id IS NOT NULL;
 CREATE UNIQUE INDEX media_apple  ON media(media_type, apple_id)  WHERE apple_id IS NOT NULL;
 CREATE INDEX media_artist ON media(artist_id);
+CREATE INDEX media_server ON media(server_id, media_type);   -- M4: the sync looks up a server's rows
 
 -- A row has an ID from Deezer or Apple, an MBID, or several. When the resolver finds an MBID that
 -- another row already has, the two rows are merged in one transaction: requests move
@@ -151,6 +154,21 @@ CREATE TABLE request_album (
   PRIMARY KEY (request_id, media_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX request_album_media ON request_album(media_id);
+
+-- scheduler and sync (M4) -------------------------------------------------------
+-- Next run times are worked out from the clock, so only the last run is stored.
+-- The row 'webhook' holds the time of the last webhook call (last_run_at).
+CREATE TABLE job_state (
+  id          TEXT PRIMARY KEY,   -- job id, see 03 §8
+  last_run_at INTEGER,            -- unix seconds
+  last_error  TEXT
+) STRICT, WITHOUT ROWID;
+
+-- Where polling Lidarr's /history/since left off, per server.
+CREATE TABLE sync_cursor (
+  server_id     INTEGER PRIMARY KEY,
+  history_since TEXT NOT NULL     -- ISO time, as Lidarr wants it
+) STRICT, WITHOUT ROWID;
 
 -- fulfillment / downloads -------------------------------------------------------
 CREATE TABLE fulfillment_attempt (          -- M5: audit trail per request (and album)
@@ -301,4 +319,4 @@ CREATE INDEX provider_cache_age ON provider_cache(fetched_at);
 | tmdbId / tvdbId / imdbId | deezer_id / apple_id / discogs_id (+ mbid nullable) |
 | Session (express-session JSON) | session (typed columns) |
 | settings.json | settings table |
-| (none) | mbid_mapping, fulfillment_attempt, download_job, download_track, job, provider_cache |
+| (none) | mbid_mapping, fulfillment_attempt, download_job, download_track, job, job_state, sync_cursor, provider_cache |

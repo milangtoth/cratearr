@@ -6,6 +6,7 @@ use axum::{
     http::StatusCode,
     routing::get,
 };
+use cratearr_core::Permission;
 use cratearr_metadata::{Error, MusicId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -14,7 +15,8 @@ use crate::{
     AppState,
     auth::SignedIn,
     error::{ApiError, ApiResult},
-    media::add_status,
+    media::Viewer,
+    users::User,
 };
 
 pub fn router() -> Router<AppState> {
@@ -52,7 +54,7 @@ struct SearchParams {
 
 async fn search(
     State(state): State<AppState>,
-    _: SignedIn,
+    SignedIn(viewer): SignedIn,
     Query(params): Query<SearchParams>,
 ) -> ApiResult<Json<Value>> {
     // Spelling variants of the same question share one cache entry.
@@ -64,7 +66,7 @@ async fn search(
     let page = params.page.unwrap_or(1).clamp(1, 500);
     let mut found = json!(state.catalog.search(&query, page).await?);
     let results = found["results"].take();
-    found["results"] = with_status(&state, results).await?;
+    found["results"] = with_status(&state, &viewer, results).await?;
     Ok(Json(found))
 }
 
@@ -73,55 +75,62 @@ fn parse(id: &str) -> ApiResult<MusicId> {
 }
 
 /// Adds to one item or each of a list whether it was requested.
-async fn with_status(state: &AppState, music: impl Serialize) -> ApiResult<Value> {
+async fn with_status(state: &AppState, viewer: &User, music: impl Serialize) -> ApiResult<Value> {
     let mut music = json!(music);
+    let manages = viewer.can(Permission::ManageRequests);
+    let mut lookup = Viewer::new(&state.db, &state.downloads, manages);
     match &mut music {
         Value::Array(items) => {
             for item in items {
-                add_status(&state.db, item).await?;
+                lookup.add_status(item).await?;
             }
         }
-        item => add_status(&state.db, item).await?,
+        item => lookup.add_status(item).await?,
     }
     Ok(music)
 }
 
 async fn artist(
     State(state): State<AppState>,
-    _: SignedIn,
+    SignedIn(viewer): SignedIn,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(
-        with_status(&state, state.catalog.artist(&parse(&id)?).await?).await?,
+        with_status(&state, &viewer, state.catalog.artist(&parse(&id)?).await?).await?,
     ))
 }
 
 async fn artist_albums(
     State(state): State<AppState>,
-    _: SignedIn,
+    SignedIn(viewer): SignedIn,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(
-        with_status(&state, state.catalog.artist_albums(&parse(&id)?).await?).await?,
+        with_status(
+            &state,
+            &viewer,
+            state.catalog.artist_albums(&parse(&id)?).await?,
+        )
+        .await?,
     ))
 }
 
 async fn related(
     State(state): State<AppState>,
-    _: SignedIn,
+    SignedIn(viewer): SignedIn,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(
-        with_status(&state, state.catalog.related(&parse(&id)?).await?).await?,
+        with_status(&state, &viewer, state.catalog.related(&parse(&id)?).await?).await?,
     ))
 }
 
 async fn album(
     State(state): State<AppState>,
-    _: SignedIn,
+    SignedIn(viewer): SignedIn,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
     Ok(Json(
-        with_status(&state, state.catalog.album(&parse(&id)?).await?).await?,
+        with_status(&state, &viewer, state.catalog.album(&parse(&id)?).await?).await?,
     ))
 }

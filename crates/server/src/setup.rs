@@ -212,6 +212,8 @@ async fn add_lidarr(
     Json(body): Json<LidarrInstance>,
 ) -> ApiResult<Response> {
     let saved = state.settings.save_lidarr(None, body).await?;
+    // Music that is there already should show without waiting for the night.
+    state.schedule.start(&state, "lidarr-scan", true);
     Ok((StatusCode::CREATED, Json(saved.to_view())).into_response())
 }
 
@@ -222,6 +224,7 @@ async fn save_lidarr(
     Json(body): Json<LidarrInstance>,
 ) -> ApiResult<Json<Value>> {
     let saved = state.settings.save_lidarr(Some(id), body).await?;
+    state.schedule.start(&state, "lidarr-scan", true);
     Ok(Json(saved.to_view()))
 }
 

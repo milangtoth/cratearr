@@ -91,13 +91,19 @@ lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
   when it comes back.
 - Kill -9 during a send → the job resumes after restart.
 
-## M4: Availability sync
+## M4: Availability sync ✅
 
 - Lidarr webhook receiver (`/api/v1/webhook/lidarr?token=`), plus
-  `lidarr-scan`, `lidarr-recent-sync`, `download-sync`, `availability-sync`.
-- Partial availability by track files; `MediaSubscriber`-equivalent
-  notification hooks (log-only until M8).
-- Jobs & Cache settings page.
+  `lidarr-scan`, `lidarr-recent-sync`, `download-sync`, `availability-sync`
+  and `cache-clean-up` (03 §8).
+- Partial availability by track files; availability is only logged (agents come in M8).
+- The scan covers the whole library, so music that is already in Lidarr shows
+  as available and can't be requested.
+- Jobs & Cache settings page: run a job now, see the last error, flush caches.
+  Schedules are fixed in the code, not editable.
+- Download progress on cards, the album page and the request list.
+- Migration 0005: `job_state`, `sync_cursor`, an index on `media`.
+- Moved: the media manage slide-over to M5.
 
 **Acceptance**:
 - An import webhook flips an album to AVAILABLE and the request to COMPLETED
@@ -105,6 +111,33 @@ lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
 - Without a webhook, polling catches it within 5 min.
 - Deleting an album in Lidarr marks it DELETED and allows re-request.
 - Queue progress shows on cards.
+
+Checked with tests against a fake Lidarr, and by hand against a real Lidarr
+3.1.6 in Docker with FLAC files imported through its API:
+- Music that was in Lidarr but never requested showed as available on Deezer
+  and MusicBrainz search, artist and album pages, and could not be requested (409).
+- With the webhook, an import made the album AVAILABLE and the request COMPLETED
+  in 11 to 24 ms (4 runs, polled every 10 ms). Without it, the 5-minute timer did it
+  2 min 49 s after the import. A scan that failed while Lidarr was stopped ran again
+  after 5 minutes without restarting Cratearr.
+- 3 of 6 tracks gave PARTIALLY_AVAILABLE; an album deleted in Lidarr became DELETED in
+  0.35 s and could be requested, sent and completed again; with Lidarr stopped, no job
+  deleted anything; imports during a scan that was started over and over never
+  gave DELETED.
+- Albums that Cratearr added have `anyReleaseOk` true. A 4-track edition of a
+  10-track album was imported; Lidarr switched its release, so the album is AVAILABLE.
+  With `anyReleaseOk` false, Lidarr rejected the same files with "Album release not requested".
+- `GET /artist/{id}` has `statistics`; `/album`, `/history/since` and the Test
+  webhook match our structs.
+- The released 0.3.1 image started on a copy of the M4 database: sign-in, search and the
+  request list answered 200.
+
+Not checked live: `/queue/details` with a real download (Lidarr had no indexer, so
+its answer was empty and the structs were only compared with Lidarr's source).
+Known gaps: files that Lidarr finds by rescanning its folders send no webhook (the
+5-minute check often sees them through history, otherwise the nightly scan does);
+and two release groups of one artist with the same title and year can both show as
+available when only one is in the library.
 
 ## M5: yt-dlp fallback
 

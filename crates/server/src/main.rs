@@ -1,9 +1,11 @@
 //! Cratearr server entrypoint.
 
+mod admin;
 mod auth;
 mod catalog;
 mod config;
 mod db;
+mod downloads;
 mod error;
 mod images;
 mod jobs;
@@ -13,13 +15,16 @@ mod notify;
 mod requests;
 mod resolve;
 mod routes;
+mod schedule;
 mod send;
 mod settings;
 mod setup;
+mod sync;
 #[cfg(test)]
 mod tests;
 mod users;
 mod web;
+mod webhook;
 
 use std::{
     io::{IsTerminal, Read, Write},
@@ -47,6 +52,8 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub catalog: Catalog,
     pub wake: Arc<jobs::Wake>,
+    pub downloads: Arc<downloads::Downloads>,
+    pub schedule: Arc<schedule::Schedule>,
     pub image_dir: PathBuf,
     pub limiter: Arc<Limiter>,
     pub oidc: Arc<PendingLogins>,
@@ -61,6 +68,8 @@ impl AppState {
         Ok(Self {
             catalog: Catalog::new(db.clone(), http.clone(), Arc::clone(&settings), providers),
             wake: Arc::default(),
+            downloads: Arc::default(),
+            schedule: Arc::default(),
             image_dir: cfg.data_dir.join("cache/images"),
             settings,
             db,
@@ -96,7 +105,10 @@ fn app(state: AppState) -> Router {
             )),
         )
         .fallback(web::handler)
-        .layer(TraceLayer::new_for_http())
+        // Without the query: the webhook's token is in it.
+        .layer(TraceLayer::new_for_http().make_span_with(|request: &axum::http::Request<_>| {
+            tracing::debug_span!("request", method = %request.method(), path = %request.uri().path())
+        }))
         .with_state(state)
 }
 
@@ -160,7 +172,7 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     let state = AppState::new(&cfg, Providers::default()).await?;
     let db = state.db.clone();
     let background = [
-        tokio::spawn(clean_up_daily(state.clone())),
+        tokio::spawn(schedule::run(state.clone())),
         tokio::spawn(jobs::work(state.clone(), jobs::Kind::Send)),
         tokio::spawn(jobs::work(state.clone(), jobs::Kind::Push)),
     ];
@@ -179,22 +191,6 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     db.close().await;
     tracing::info!("shut down cleanly");
     Ok(())
-}
-
-/// Keeps the caches from growing forever.
-async fn clean_up_daily(state: AppState) {
-    let mut daily = tokio::time::interval(Duration::from_secs(24 * 60 * 60));
-    loop {
-        daily.tick().await;
-        if let Err(error) = state.catalog.clean_up().await {
-            tracing::warn!(%error, "cleaning the provider cache failed");
-        }
-        let dir = state.image_dir.clone();
-        let images = tokio::task::spawn_blocking(move || images::clean_up(&dir)).await;
-        if let Ok(Err(error)) = images {
-            tracing::warn!(%error, "cleaning the image cache failed");
-        }
-    }
 }
 
 /// Resolves on SIGTERM (docker stop) or SIGINT (Ctrl-C).

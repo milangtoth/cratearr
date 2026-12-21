@@ -147,6 +147,8 @@ Lidarr's metadata server being down shows up as a 5xx status. For the sender onl
 `Rejected` and `Unauthorized` are final. `UnknownId` sends a matched ID back to
 mapping, `Exists` means "look again", and the rest is retried.
 Profiles, root folders and tags are cached for an hour, and longer while Lidarr is down.
+For M4 it also reads the library (`/artist`, `/album`, which wait up to 120 s because
+they can be big), `/history/since` and `/queue/details`.
 
 Multiple instances: a list of `LidarrInstance` in settings (like Seerr's
 `sonarr[]`), with `is_default` and `is_secondary`. "Secondary" plays the role of
@@ -193,32 +195,65 @@ interrupted run again. There is only one process, so no leases are needed.
 Before a run the job is pushed back by 30 s, doubled for each attempt up to 10 minutes.
 Requests are retried without end, notifications 12 times.
 
-## 8. Scheduler
+## 8. Scheduler and availability sync
 
-A cron scheduler on top of Tokio (`croner` for parsing 6-field expressions,
-the same syntax Seerr uses, so schedule strings and the Jobs settings UI carry
-over). Jobs (defaults):
+**Scheduler** (`server/src/schedule.rs`). One task checks every second which jobs are due.
+The schedules are fixed in the code and in UTC. There is no cron parser and no way to
+edit them in M4 (so no `croner`). The API sends them as cron strings, and the UI
+shows them as words ("Every 5 minutes", "Daily at 03:00 UTC"). A job never overlaps
+itself: if it is still running when it is due again, that round is skipped. The last
+run and the last error are kept in `job_state`; the next run is worked out from the clock.
+"Run now" starts a job in the background and answers at once.
 
-| Job id | Default | Purpose |
+| Job id | Runs | Purpose |
 |---|---|---|
-| `lidarr-scan` | 04:30 daily | Lidarr artists/albums/trackfiles → statuses (Sonarr-scan port) |
-| `lidarr-recent-sync` | every 5 min | `/history/since` → incremental availability (needed when webhooks aren't configured) |
-| `download-sync` | every minute | Lidarr `/queue` + fallback progress → download tracker |
-| `download-sync-reset` | 01:00 daily | — |
-| `availability-sync` | 05:00 daily | Verify AVAILABLE media still exists |
-| `fulfillment-tick` | every 5 min | Escalation engine + job queue housekeeping |
-| `mbid-resolve-retry` | every 15 min | Re-runs due `needs_mapping` resolutions (backoff in 02 §4) |
-| cache and image cleanup | at startup, then every 24 h | Built in M2 as a plain task in `main.rs` |
-| `ytdlp-health` | 06:00 daily | yt-dlp/deno/ffmpeg version check |
-| `{plex,jellyfin,subsonic}-{recently-added,full}-scan` | 5 min / 03:00 | M7 |
+| `lidarr-scan` | at startup, 03:00 daily, and when an admin saves a Lidarr server | The whole library: artists and albums with their statistics → statuses |
+| `lidarr-recent-sync` | at startup, then every 5 min | `/history/since` → sync the artists that have news. Catches what a missed webhook would have said |
+| `download-sync` | every minute, but it only asks Lidarr while something is on its way | `/queue/details` → progress in memory. "Run now" always asks |
+| `availability-sync` | 04:00 daily | Finds music that is gone. Same code as the scan, and the two never run together |
+| `cache-clean-up` | 05:00 daily | Provider cache and image cache |
+
+Still to come: `fulfillment-tick` (M5), `mbid-resolve-retry`, `ytdlp-health` (M5) and the
+media server scans (M7). `download-sync-reset` is gone: progress is not stored.
+
+**Availability** (`server/src/sync.rs`). Lidarr is the truth, but only when it answers clearly.
+
+- The scan reads `/artist` and `/album` (with `statistics`) and writes `media` rows
+  by MBID, so music nobody requested gets a status too. Rows merge with the ones that
+  requests made, as in `media.rs`. Artists carry the Deezer id from Lidarr's links.
+- Album: all tracks have files = AVAILABLE, some = PARTIALLY_AVAILABLE. Artist: the
+  same for its monitored albums that are out (`trackCount`; `totalTrackCount` counts
+  all). `BLOCKLISTED` is never changed.
+- **Deleted**: an AVAILABLE or PARTIALLY_AVAILABLE row of the asked server that
+  has no files any more, or that Lidarr no longer lists, becomes DELETED. An error, a
+  timeout or an empty answer never deletes anything. An artist that lists no
+  albums is not trusted to have lost them. `update_statuses` keeps 7 until somebody
+  requests the music again.
+- Pages show Deezer ids and the library has MBIDs. An album without a row of its own is
+  looked up among the albums of its artist (by MBID or Deezer id) by title, with the
+  resolver's strict rule (`same_album`). One query per artist and page. The same check
+  runs when a request is created, so music that is there can't be requested.
+- **Requests**: a request for chosen albums is COMPLETED when all of them are
+  AVAILABLE. `monitor=all` is COMPLETED when the artist is AVAILABLE and the request was
+  sent. `future` has no end and stays approved. Nothing is reopened automatically.
+- **Webhook**: see §9. The payload is only a hint. The handler answers at once, then
+  reads the queue and syncs the artist from the payload (`artist.id`, or `artist.mbId`)
+  in the background, one artist at a time.
+- **Download progress** (`downloads.rs`) is a map in memory, per server, from `/queue/details`.
+  Several downloads of one album are combined by size. Pages show `download`
+  (`progress`, `timeLeft`, `state`, and `message` only for people who manage requests).
+- A new status is only logged ("now available"). Agents come in M8.
 
 ## 9. Auth and permissions
 
 - **Sessions**: server-side, in the `session` table. The cookie is `cratearr.sid`
   (HttpOnly, SameSite=Lax, Secure when behind HTTPS), 30-day sliding expiry.
 - **API key**: `X-Api-Key`, plus optional `X-API-User`, with Seerr semantics
-  (acts as user 1 by default). The Lidarr webhook endpoint uses a separate
-  secret (`?token=` or the Basic auth configured in Lidarr's webhook).
+  (acts as user 1 by default). The Lidarr webhook endpoint
+  (`POST /api/v1/webhook/lidarr?token=…`) needs no session. It has its own random
+  token, made once and kept in `settings` (`internal.webhook_token`), compared in
+  constant time; a wrong token is a 401. Only admins see it (Settings → Services).
+  The request log leaves out the query string, so the token is not logged.
 - **Local auth**: argon2id hashes (`argon2` crate). Seerr's bcrypt hashes are
   never imported, so we don't need bcrypt. Same generic error messages, plus
   per-IP and per-email login rate limiting.

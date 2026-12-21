@@ -3,6 +3,7 @@
 
 import useToasts from '@app/hooks/useToasts';
 import globalMessages from '@app/i18n/globalMessages';
+import { refreshWhileBusy } from '@app/utils/downloads';
 import { MediaStatus } from '@server/constants/media';
 import { useEffect } from 'react';
 import { useIntl } from 'react-intl';
@@ -98,8 +99,10 @@ const useDiscover = <
     },
     {
       initialSize: 3,
-      revalidateFirstPage: false,
-      dedupingInterval: 30000,
+      // The first page shows what is downloading, so it follows along.
+      revalidateFirstPage: true,
+      refreshInterval: refreshWhileBusy,
+      dedupingInterval: 10000,
       revalidateOnFocus: false,
     }
   );

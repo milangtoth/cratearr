@@ -177,6 +177,8 @@ struct Internal {
     initialized: bool,
     api_key: String,
     session_secret: String,
+    /// Lidarr's webhook sends this in its URL.
+    webhook_token: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -218,6 +220,9 @@ impl Settings {
         }
         if internal.session_secret.is_empty() {
             internal.session_secret = random_token();
+        }
+        if internal.webhook_token.is_empty() {
+            internal.webhook_token = random_token();
         }
         write(&settings.db, "internal", &internal).await?;
         stored.internal = internal;
@@ -611,6 +616,10 @@ impl Settings {
         write(&self.db, "internal", &internal).await?;
         stored.internal = internal;
         Ok(())
+    }
+
+    pub async fn webhook_token(&self) -> String {
+        self.stored.read().await.internal.webhook_token.clone()
     }
 
     pub async fn session_secret(&self) -> String {

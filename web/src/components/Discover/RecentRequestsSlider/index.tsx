@@ -5,6 +5,7 @@ import { sliderTitles } from '@app/components/Discover/constants';
 import RequestCard from '@app/components/RequestCard';
 import Slider from '@app/components/Slider';
 import type { RequestPage } from '@app/types/request';
+import { refreshWhileBusy } from '@app/utils/downloads';
 import { ArrowRightCircleIcon } from '@heroicons/react/24/outline';
 import Link from 'next/link';
 import { useIntl } from 'react-intl';
@@ -20,6 +21,7 @@ const RecentRequestsSlider = () => {
     '/api/v1/request?filter=all&take=10&sort=added&skip=0',
     {
       revalidateOnMount: true,
+      refreshInterval: refreshWhileBusy,
     }
   );
 

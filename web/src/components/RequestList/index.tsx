@@ -12,6 +12,7 @@ import { useUser } from '@app/hooks/useUser';
 import globalMessages from '@app/i18n/globalMessages';
 import type { RequestPage } from '@app/types/request';
 import defineMessages from '@app/utils/defineMessages';
+import { refreshWhileBusy } from '@app/utils/downloads';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -42,6 +43,7 @@ enum Filter {
   MAPPING = 'mapping',
   DECLINED = 'declined',
   FAILED = 'failed',
+  COMPLETED = 'completed',
 }
 
 type Sort = 'added' | 'modified';
@@ -81,12 +83,13 @@ const RequestList = () => {
     }`,
     {
       // Follow requests on their way to Lidarr.
+      // Faster while they are on their way to Lidarr, slower while downloading.
       refreshInterval: (page) =>
         page?.results.some(({ fulfillmentState }) =>
           ['queued', 'retrying'].includes(fulfillmentState)
         )
           ? 5000
-          : 0,
+          : refreshWhileBusy(page),
     }
   );
 
@@ -200,6 +203,9 @@ const RequestList = () => {
               </option>
               <option value="failed">
                 {intl.formatMessage(globalMessages.failed)}
+              </option>
+              <option value="completed">
+                {intl.formatMessage(globalMessages.completed)}
               </option>
             </select>
           </div>

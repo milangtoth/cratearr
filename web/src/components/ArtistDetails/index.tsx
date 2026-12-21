@@ -16,7 +16,7 @@ import {
 } from '@app/types/music';
 import { groupAlbums, groupMessages } from '@app/utils/albumGroups';
 import defineMessages from '@app/utils/defineMessages';
-import { MediaStatus } from '@server/constants/media';
+import { isOpen, refreshWhileBusy } from '@app/utils/downloads';
 import { useRouter } from 'next/router';
 import { useState } from 'react';
 import { useIntl } from 'react-intl';
@@ -81,9 +81,12 @@ const ArtistDetails = () => {
   const intl = useIntl();
   const router = useRouter();
   const url = `/api/v1/artist/${router.query.artistId}`;
-  const { data, error } = useSWR<Artist>(url);
+  const { data, error } = useSWR<Artist>(url, {
+    refreshInterval: refreshWhileBusy,
+  });
   const { data: albums, error: albumsError } = useSWR<AlbumSummary[]>(
-    `${url}/albums`
+    `${url}/albums`,
+    { refreshInterval: refreshWhileBusy }
   );
   const { data: related } = useSWR<ArtistSummary[]>(`${url}/related`);
 
@@ -95,8 +98,6 @@ const ArtistDetails = () => {
   }
 
   // Someone may want the rest of an artist that was requested in part.
-  const isOpen = ({ status }: { status?: MediaStatus }) =>
-    status === undefined || status === MediaStatus.UNKNOWN;
   const canRequest = isOpen(data) || !albums || albums.some(isOpen);
 
   return (
@@ -107,6 +108,7 @@ const ArtistDetails = () => {
       backdrop={data.backdrop}
       isArtist
       status={data.status}
+      download={data.download}
       actions={canRequest && <RequestButton artist={data} />}
       attributes={[
         intl.formatMessage(messages.artist),

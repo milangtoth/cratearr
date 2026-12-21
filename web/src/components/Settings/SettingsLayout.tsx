@@ -15,6 +15,7 @@ const messages = defineMessages('components.Settings', {
   menuMetadata: 'Metadata',
   menuNotifications: 'Notifications',
   menuServices: 'Services',
+  menuJobs: 'Jobs & Cache',
 });
 
 type SettingsLayoutProps = {
@@ -54,7 +55,12 @@ const SettingsLayout = ({ children }: SettingsLayoutProps) => {
       route: '/settings/notifications/ntfy',
       regex: /^\/settings\/notifications/,
     },
-    // Network, logs, jobs and about follow with their milestones.
+    {
+      text: intl.formatMessage(messages.menuJobs),
+      route: '/settings/jobs',
+      regex: /^\/settings\/jobs/,
+    },
+    // Network, logs and about follow with their milestones.
   ];
 
   return (

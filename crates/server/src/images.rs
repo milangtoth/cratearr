@@ -150,3 +150,31 @@ pub fn clean_up(dir: &Path) -> std::io::Result<()> {
     }
     Ok(())
 }
+
+/// Number and size of the cached images.
+pub fn stats(dir: &Path) -> (u64, u64) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let sizes = entries
+        .filter_map(Result::ok)
+        .filter_map(|entry| entry.metadata().ok())
+        .filter(|meta| meta.is_file());
+    sizes.fold((0, 0), |(files, bytes), meta| {
+        (files + 1, bytes + meta.len())
+    })
+}
+
+/// Deletes every cached image.
+pub fn flush(dir: &Path) -> std::io::Result<()> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Ok(());
+    };
+    for entry in entries {
+        let entry = entry?;
+        if entry.metadata()?.is_file() {
+            std::fs::remove_file(entry.path())?;
+        }
+    }
+    Ok(())
+}

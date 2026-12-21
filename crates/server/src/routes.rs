@@ -5,7 +5,7 @@ use axum::{Json, Router, extract::State, http::StatusCode, routing::get};
 use serde::Serialize;
 use utoipa::{OpenApi, ToSchema};
 
-use crate::{AppState, auth, error::ApiResult, music, requests, setup, users};
+use crate::{AppState, admin, auth, error::ApiResult, music, requests, setup, users, webhook};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Set at build time; must match the frontend's `COMMIT_TAG` (StatusChecker compares them).
@@ -34,6 +34,8 @@ pub fn router() -> Router<AppState> {
         .merge(users::router())
         .merge(music::router())
         .merge(requests::router())
+        .merge(admin::router())
+        .merge(webhook::router())
         .route("/openapi.json", get(|| async { Json(ApiDoc::openapi()) }))
 }
 

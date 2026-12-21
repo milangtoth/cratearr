@@ -13,6 +13,7 @@ import type { AlbumSummary } from '@app/types/music';
 import type { Monitor, MusicRequest, RequestOptions } from '@app/types/request';
 import { groupAlbums, groupMessages } from '@app/utils/albumGroups';
 import defineMessages from '@app/utils/defineMessages';
+import { isOpen as canRequest } from '@app/utils/downloads';
 import { Transition } from '@headlessui/react';
 import { MediaRequestStatus, MediaStatus } from '@server/constants/media';
 import axios from 'axios';
@@ -202,8 +203,8 @@ const RequestForm = ({
     date: string | null,
     status?: MediaStatus
   ) => {
-    const isOpen =
-      status === undefined || status === MediaStatus.UNKNOWN || isInRequest(id);
+    // Deleted music can be requested again.
+    const isOpen = canRequest({ status }) || isInRequest(id);
     return (
       <li key={id}>
         <label
@@ -219,7 +220,11 @@ const RequestForm = ({
             onChange={() => toggle(id)}
           />
           <span className="min-w-0 flex-1 truncate text-gray-100">{name}</span>
-          {!isOpen && status !== undefined && <StatusBadge status={status} />}
+          {status !== undefined &&
+            status !== MediaStatus.UNKNOWN &&
+            (!isOpen || status === MediaStatus.DELETED) && (
+              <StatusBadge status={status} />
+            )}
           <span className="ml-4 w-10 text-right font-normal text-gray-400">
             {date?.slice(0, 4)}
           </span>

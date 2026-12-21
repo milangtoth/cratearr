@@ -172,6 +172,86 @@ impl LibraryArtist {
     }
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Statistics {
+    pub track_file_count: i64,
+    pub track_count: i64,
+    pub total_track_count: i64,
+}
+
+impl Statistics {
+    /// Tracks that should be there. `track_count` leaves out the tracks of
+    /// albums that are not monitored and have no file.
+    pub fn wanted(&self) -> i64 {
+        self.total_track_count.max(self.track_count)
+    }
+
+    /// Every track has a file.
+    pub fn is_complete(&self) -> bool {
+        self.track_file_count > 0 && self.track_file_count >= self.wanted()
+    }
+}
+
+/// An artist with its statistics, as the whole library lists them.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncedArtist {
+    pub id: i64,
+    pub artist_name: String,
+    pub foreign_artist_id: String,
+    pub links: Option<Vec<Link>>,
+    pub images: Option<Vec<Image>>,
+    pub statistics: Option<Statistics>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SyncedAlbum {
+    pub id: i64,
+    pub artist_id: i64,
+    pub title: String,
+    pub foreign_album_id: String,
+    pub album_type: Option<String>,
+    pub release_date: Option<String>,
+    pub monitored: bool,
+    pub images: Option<Vec<Image>>,
+    pub statistics: Option<Statistics>,
+}
+
+/// One entry of Lidarr's history. Only what a sync needs.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HistoryItem {
+    pub artist_id: i64,
+    pub album_id: i64,
+    pub date: String,
+}
+
+/// One download in Lidarr's queue.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct QueueItem {
+    pub artist_id: Option<i64>,
+    pub album_id: Option<i64>,
+    pub size: f64,
+    pub sizeleft: f64,
+    /// `HH:MM:SS`, with days in front when long: `1.02:03:04`
+    pub timeleft: Option<String>,
+    pub status: Option<String>,
+    pub tracked_download_status: Option<String>,
+    pub tracked_download_state: Option<String>,
+    pub error_message: Option<String>,
+    pub status_messages: Option<Vec<StatusMessage>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct StatusMessage {
+    pub title: Option<String>,
+    pub messages: Option<Vec<String>>,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibraryAlbum {
@@ -331,6 +411,57 @@ impl Lidarr {
             "searchForMissingAlbums": false,
         });
         self.write(Method::POST, "artist", &body).await
+    }
+
+    /// The whole library can be big, so these wait longer than other calls.
+    async fn big<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, Error> {
+        let mut url = self.api.join(path).map_err(|_| Error::NotLidarr)?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        let request = self.http.get(url).header("X-Api-Key", &self.api_key);
+        let request = request.timeout(std::time::Duration::from_secs(120));
+        let response = http::send(request, self.retry)
+            .await
+            .map_err(Error::Unreachable)?;
+        Self::answer(response).await
+    }
+
+    pub async fn library_artists(&self) -> Result<Vec<SyncedArtist>, Error> {
+        self.big("artist", &[]).await
+    }
+
+    /// All albums, with their statistics.
+    pub async fn library_albums(&self) -> Result<Vec<SyncedAlbum>, Error> {
+        self.big("album", &[]).await
+    }
+
+    pub async fn artist_albums(&self, artist_id: i64) -> Result<Vec<SyncedAlbum>, Error> {
+        self.big("album", &[("artistId", &artist_id.to_string())])
+            .await
+    }
+
+    pub async fn library_artist(&self, artist_id: i64) -> Result<Option<SyncedArtist>, Error> {
+        let path = format!("artist/{artist_id}");
+        match self.get(&path).await {
+            // Lidarr answers 404 for an artist it does not have
+            Err(Error::NotLidarr) => Ok(None),
+            other => other.map(Some),
+        }
+    }
+
+    /// What happened since `date` (ISO time, UTC).
+    pub async fn history_since(&self, date: &str) -> Result<Vec<HistoryItem>, Error> {
+        self.big("history/since", &[("date", date)]).await
+    }
+
+    pub async fn queue(&self) -> Result<Vec<QueueItem>, Error> {
+        self.query("queue/details", &[("includeAlbum", "false")])
+            .await
     }
 
     pub async fn albums(&self, artist_id: i64) -> Result<Vec<LibraryAlbum>, Error> {

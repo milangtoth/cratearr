@@ -9,6 +9,8 @@ use wiremock::{Request as Received, Respond, matchers::path_regex};
 use super::*;
 use crate::jobs::{self, Kind};
 
+mod availability;
+
 const BAND: &str = "aaaaaaaa-0000-4000-8000-000000000001";
 const NAMESAKE: &str = "aaaaaaaa-0000-4000-8000-000000000002";
 const FIRST: &str = "bbbbbbbb-0000-4000-8000-000000000001";
@@ -19,6 +21,9 @@ struct Album {
     id: i64,
     mbid: String,
     monitored: bool,
+    /// Tracks with a file, and all tracks
+    files: i64,
+    total: i64,
 }
 
 #[derive(Default)]
@@ -36,6 +41,10 @@ struct Library {
     commands: Vec<Value>,
     pushes: Vec<Value>,
     wikidata: Vec<String>,
+    /// Answers every list with nothing
+    empty: bool,
+    queue: Vec<Value>,
+    history: Vec<Value>,
 }
 
 #[derive(Clone, Default)]
@@ -54,17 +63,42 @@ impl Fake {
 }
 
 fn artist_json(library: &Library) -> Value {
+    let files: i64 = library.albums.iter().map(|album| album.files).sum();
+    let counted = library
+        .albums
+        .iter()
+        .filter(|album| album.monitored || album.files > 0);
+    let wanted: i64 = counted.map(|album| album.total).sum();
+    let total: i64 = library.albums.iter().map(|album| album.total).sum();
     json!({
         "id": 7,
         "artistName": "The Band",
         "foreignArtistId": BAND,
         "monitored": library.artist_monitored,
         "addOptions": if library.loading > 0 { json!({}) } else { Value::Null },
+        "links": [{"url": "https://www.deezer.com/artist/399", "name": "deezer"}],
+        "statistics": {"trackFileCount": files, "trackCount": wanted, "totalTrackCount": total},
     })
 }
 
 fn album_json(album: &Album) -> Value {
-    json!({"id": album.id, "foreignAlbumId": album.mbid, "monitored": album.monitored})
+    let (title, kind, date) = match album.mbid.as_str() {
+        FIRST => ("First", "Album", "1997-05-21T00:00:00Z"),
+        DRILL => ("Drill", "EP", "1992-05-05T00:00:00Z"),
+        _ => ("Third", "Album", "2000-01-01T00:00:00Z"),
+    };
+    let wanted = if album.monitored || album.files > 0 {
+        album.total
+    } else {
+        0
+    };
+    json!({
+        "id": album.id, "foreignAlbumId": album.mbid, "monitored": album.monitored,
+        "artistId": 7, "title": title, "albumType": kind, "releaseDate": date,
+        "statistics": {
+            "trackFileCount": album.files, "trackCount": wanted, "totalTrackCount": album.total,
+        },
+    })
 }
 
 fn found_album(mbid: &str, title: &str, kind: &str, date: &str, artist: &str) -> Value {
@@ -122,6 +156,18 @@ fn lidarr(library: &mut Library, request: &Received) -> (u16, Value) {
                 .filter(|album| id.is_none_or(|id| album["foreignAlbumId"] == id));
             (200, found.collect())
         }
+        ("GET", "artist") if query("mbId").is_none() => {
+            if library.artist.is_none() || library.empty {
+                return (200, json!([]));
+            }
+            (200, json!([artist_json(library)]))
+        }
+        ("GET", "artist/7") => match library.artist {
+            Some(_) if !library.empty => (200, artist_json(library)),
+            _ => (404, json!({"message": "NotFound"})),
+        },
+        ("GET", "history/since") => (200, json!(library.history)),
+        ("GET", "queue/details") => (200, json!(library.queue)),
         ("GET", "artist") => {
             if library.artist.is_none() || query("mbId").as_deref() != Some(BAND) {
                 return (200, json!([]));
@@ -139,6 +185,8 @@ fn lidarr(library: &mut Library, request: &Received) -> (u16, Value) {
                             id,
                             mbid,
                             monitored,
+                            files: 0,
+                            total: 10,
                         });
                     }
                 }
@@ -162,6 +210,7 @@ fn lidarr(library: &mut Library, request: &Received) -> (u16, Value) {
             library.loading = 2;
             (201, artist_json(library))
         }
+        ("GET", "album") if library.empty => (200, json!([])),
         ("GET", "album") => (200, library.albums.iter().map(album_json).collect()),
         ("POST", "album") => {
             assert_eq!(library.loading, 0, "Lidarr would undo this");
@@ -172,6 +221,8 @@ fn lidarr(library: &mut Library, request: &Received) -> (u16, Value) {
                 id: 72,
                 mbid,
                 monitored: true,
+                files: 0,
+                total: 10,
             };
             let answer = album_json(&album);
             library.albums.push(album);

@@ -161,7 +161,7 @@ fn year(date: Option<&str>) -> Option<i32> {
 }
 
 /// The one album with the same title. The type or the year must agree as well.
-fn same_album<'a>(wanted: &Wanted, albums: &'a [AlbumSummary]) -> Option<&'a AlbumSummary> {
+pub fn same_album<'a>(wanted: &Wanted, albums: &'a [AlbumSummary]) -> Option<&'a AlbumSummary> {
     let same_type = |album: &AlbumSummary| album.album_type == wanted.album_type;
     let same_year = |album: &AlbumSummary| {
         let years = year(wanted.release_date).zip(year(album.release_date.as_deref()));
