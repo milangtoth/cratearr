@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-21)
 
 - Music that is already in Lidarr shows as available, or partly available, and
   can't be requested. Cratearr reads the library at start, nightly, and when a
