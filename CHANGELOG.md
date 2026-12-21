@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Search for artists and albums through Lidarr, with Deezer and iTunes as fallback.
+- Artist and album pages with discography, related artists and track lists.
+- Answers and images are cached, so pages seen before work during an outage.
+- Optional Last.fm API key for missing biographies and genres.
+
 ## 0.1.0 (2026-12-21)
 
 First version for testing. Search and requests are not built yet.

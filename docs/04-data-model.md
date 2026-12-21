@@ -260,9 +260,8 @@ CREATE TABLE override_rule (
 
 -- provider cache (03 §4) --------------------------------------------------------
 CREATE TABLE provider_cache (
-  key TEXT PRIMARY KEY,                      -- blake3(provider|method|args), hex
-  provider TEXT NOT NULL,
-  value BLOB NOT NULL,                       -- zstd-compressed JSON
+  key TEXT PRIMARY KEY,                      -- version|provider|method|argument
+  value TEXT NOT NULL,                       -- JSON
   fetched_at INTEGER NOT NULL,               -- unix seconds
   ttl_secs INTEGER NOT NULL
 ) STRICT, WITHOUT ROWID;

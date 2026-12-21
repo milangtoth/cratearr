@@ -91,6 +91,13 @@ impl LoginSettings {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MetadataSettings {
+    /// Empty turns Last.fm off.
+    pub lastfm_api_key: String,
+}
+
 /// Follows Seerr's `SonarrSettings`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -168,6 +175,7 @@ struct Stored {
     main: MainSettings,
     login: LoginSettings,
     lidarr: Vec<LidarrInstance>,
+    metadata: MetadataSettings,
     internal: Internal,
 }
 
@@ -183,6 +191,7 @@ impl Settings {
             main: read(&db, "main").await?,
             login: read(&db, "login").await?,
             lidarr: read(&db, "lidarr").await?,
+            metadata: read(&db, "metadata").await?,
             internal: read(&db, "internal").await?,
         };
         let settings = Self {
@@ -334,6 +343,36 @@ impl Settings {
         }
         write(&self.db, "login", &new).await?;
         stored.login = new;
+        Ok(())
+    }
+
+    // Metadata --------------------------------------------------------------
+
+    pub async fn lastfm_api_key(&self) -> String {
+        match &self.env.lastfm_api_key {
+            Some(key) => key.clone(),
+            None => self.stored.read().await.metadata.lastfm_api_key.clone(),
+        }
+    }
+
+    pub async fn metadata_view(&self) -> Value {
+        let locked: &[&str] = match self.env.lastfm_api_key {
+            Some(_) => &["lastfmApiKey"],
+            None => &[],
+        };
+        json!({
+            "lastfmApiKeySet": !self.lastfm_api_key().await.is_empty(),
+            "locked": locked,
+        })
+    }
+
+    pub async fn update_metadata(&self, new: MetadataSettings) -> ApiResult<()> {
+        if self.env.lastfm_api_key.is_some() {
+            return Err(locked_error("lastfmApiKey"));
+        }
+        let mut stored = self.stored.write().await;
+        write(&self.db, "metadata", &new).await?;
+        stored.metadata = new;
         Ok(())
     }
 

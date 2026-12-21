@@ -47,7 +47,8 @@ pub fn random_token() -> String {
     hex::encode(bytes)
 }
 
-fn now() -> i64 {
+/// Unix seconds
+pub fn now() -> i64 {
     let elapsed = SystemTime::now().duration_since(UNIX_EPOCH);
     elapsed.map_or(0, |elapsed| elapsed.as_secs().cast_signed())
 }

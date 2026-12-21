@@ -393,6 +393,16 @@ dependencies = [
 [[package]]
 name = "cratearr-metadata"
 version = "0.1.0"
+dependencies = [
+ "cratearr-core",
+ "cratearr-lidarr",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "wiremock",
+]
 
 [[package]]
 name = "cratearr-resolver"
@@ -407,6 +417,7 @@ dependencies = [
  "axum",
  "cratearr-core",
  "cratearr-lidarr",
+ "cratearr-metadata",
  "getrandom 0.4.4",
  "hex",
  "hmac 0.12.1",

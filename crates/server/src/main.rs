@@ -1,9 +1,12 @@
 //! Cratearr server entrypoint.
 
 mod auth;
+mod catalog;
 mod config;
 mod db;
 mod error;
+mod images;
+mod music;
 mod routes;
 mod settings;
 mod setup;
@@ -15,18 +18,19 @@ mod web;
 use std::{
     io::{IsTerminal, Read, Write},
     net::{Ipv4Addr, SocketAddr, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
 
-use axum::{Router, middleware};
+use axum::{Router, middleware, routing::get};
 use sqlx::SqlitePool;
 use tokio::signal::unix::{SignalKind, signal};
 use tower_http::trace::TraceLayer;
 use tracing_subscriber::{EnvFilter, fmt};
 
 use auth::{limit::Limiter, oidc::PendingLogins};
+use catalog::{Catalog, Providers};
 use config::Config;
 use settings::Settings;
 
@@ -35,18 +39,24 @@ pub struct AppState {
     pub db: SqlitePool,
     pub settings: Arc<Settings>,
     pub http: reqwest::Client,
+    pub catalog: Catalog,
+    pub image_dir: PathBuf,
     pub limiter: Arc<Limiter>,
     pub oidc: Arc<PendingLogins>,
     pub trust_proxy: bool,
 }
 
 impl AppState {
-    async fn new(cfg: &Config) -> anyhow::Result<Self> {
+    async fn new(cfg: &Config, providers: Providers) -> anyhow::Result<Self> {
         let db = db::connect(&cfg.data_dir).await?;
+        let settings = Arc::new(Settings::load(db.clone(), cfg.env.clone()).await?);
+        let http = cratearr_core::http::client()?;
         Ok(Self {
-            settings: Arc::new(Settings::load(db.clone(), cfg.env.clone()).await?),
+            catalog: Catalog::new(db.clone(), http.clone(), Arc::clone(&settings), providers),
+            image_dir: cfg.data_dir.join("cache/images"),
+            settings,
             db,
-            http: cratearr_core::http::client()?,
+            http,
             limiter: Arc::default(),
             oidc: Arc::default(),
             trust_proxy: cfg.trust_proxy,
@@ -66,6 +76,13 @@ fn app(state: AppState) -> Router {
         .nest(
             "/api/v1",
             routes::router().layer(middleware::from_fn_with_state(
+                state.clone(),
+                auth::authenticate,
+            )),
+        )
+        .route(
+            "/imageproxy",
+            get(images::proxy).layer(middleware::from_fn_with_state(
                 state.clone(),
                 auth::authenticate,
             )),
@@ -132,8 +149,9 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
     }
 
     let shutdown = shutdown_signal()?;
-    let state = AppState::new(&cfg).await?;
+    let state = AppState::new(&cfg, Providers::default()).await?;
     let db = state.db.clone();
+    let clean_up = tokio::spawn(clean_up_daily(state.clone()));
     let listener = tokio::net::TcpListener::bind(cfg.listen).await?;
     tracing::info!(version = routes::VERSION, addr = %cfg.listen, data_dir = %cfg.data_dir.display(), "Cratearr listening");
 
@@ -142,10 +160,27 @@ async fn serve(cfg: Config) -> anyhow::Result<()> {
         .with_graceful_shutdown(shutdown)
         .await?;
 
+    clean_up.abort();
     // Closing the last connection checkpoints the WAL into the main file.
     db.close().await;
     tracing::info!("shut down cleanly");
     Ok(())
+}
+
+/// Keeps the caches from growing forever.
+async fn clean_up_daily(state: AppState) {
+    let mut daily = tokio::time::interval(Duration::from_secs(24 * 60 * 60));
+    loop {
+        daily.tick().await;
+        if let Err(error) = state.catalog.clean_up().await {
+            tracing::warn!(%error, "cleaning the provider cache failed");
+        }
+        let dir = state.image_dir.clone();
+        let images = tokio::task::spawn_blocking(move || images::clean_up(&dir)).await;
+        if let Ok(Err(error)) = images {
+            tracing::warn!(%error, "cleaning the image cache failed");
+        }
+    }
 }
 
 /// Resolves on SIGTERM (docker stop) or SIGINT (Ctrl-C).

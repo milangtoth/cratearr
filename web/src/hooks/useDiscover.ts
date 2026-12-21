@@ -19,7 +19,7 @@ export interface BaseSearchResult<T> {
 }
 
 interface BaseMedia {
-  id: number;
+  id: number | string;
   mediaType: string;
   mediaInfo?: {
     status: MediaStatus;
@@ -33,7 +33,8 @@ interface DiscoverResult<T, S> {
   fetchMore: () => void;
   isEmpty: boolean;
   isReachingEnd: boolean;
-  error: unknown;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  error: any;
   titles: T[];
   firstResultData?: BaseSearchResult<T> & S;
   mutate?: () => void;
@@ -61,7 +62,8 @@ const useDiscover = <
   S = Record<string, never>,
   O = Record<string, unknown>,
 >(
-  endpoint: string,
+  /** `null` asks nothing. */
+  endpoint: string | null,
   options?: O,
   { hideAvailable = true, hideBlocklisted = true, hideRequested = true } = {}
 ): DiscoverResult<T, S> => {
@@ -73,7 +75,10 @@ const useDiscover = <
     BaseSearchResult<T> & S
   >(
     (pageIndex: number, previousPageData) => {
-      if (previousPageData && pageIndex + 1 > previousPageData.totalPages) {
+      if (
+        !endpoint ||
+        (previousPageData && pageIndex + 1 > previousPageData.totalPages)
+      ) {
         return null;
       }
 
@@ -99,7 +104,7 @@ const useDiscover = <
     }
   );
 
-  const resultIds: Set<number> = new Set<number>();
+  const resultIds = new Set<number | string>();
 
   const isLoadingInitialData = !data && !error;
   const isLoadingMore =
@@ -162,6 +167,7 @@ const useDiscover = <
   const isEmpty = !isLoadingInitialData && titles?.length === 0;
   const isReachingEnd =
     isEmpty ||
+    (!!data && size >= (data[0]?.totalPages ?? 0)) ||
     (!!data && (data[data?.length - 1]?.results.length ?? 0) < 20) ||
     (!!data && (data[data?.length - 1]?.totalResults ?? 0) <= size * 20) ||
     (!!data && (data[data?.length - 1]?.totalResults ?? 0) < 41);

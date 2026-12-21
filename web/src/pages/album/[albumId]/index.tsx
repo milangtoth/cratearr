@@ -1,10 +1,7 @@
-import Placeholder from '@app/components/Placeholder';
-import type { NextPage } from 'next';
+import AlbumDetails from '@app/components/AlbumDetails';
+import { useRouter } from 'next/router';
 
-const AlbumPage: NextPage = () => (
-  <Placeholder title="Album" milestone="M2">
-    Album details, tracklist and the request button.
-  </Placeholder>
-);
+// A new key per album, so state such as an open text doesn't carry over
+const AlbumPage = () => <AlbumDetails key={useRouter().asPath} />;
 
 export default AlbumPage;

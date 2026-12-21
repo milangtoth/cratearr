@@ -1,0 +1,36 @@
+{
+  "data": [
+    {
+      "id": 399,
+      "name": "Radiohead",
+      "link": "https://www.deezer.com/artist/399",
+      "picture": "https://api.deezer.com/artist/399/image",
+      "picture_small": "https://cdn-images.dzcdn.net/images/artist/0d58cfbc90f2e776608bcdc0c45a4711/56x56-000000-80-0-0.jpg",
+      "picture_medium": "https://cdn-images.dzcdn.net/images/artist/0d58cfbc90f2e776608bcdc0c45a4711/250x250-000000-80-0-0.jpg",
+      "picture_big": "https://cdn-images.dzcdn.net/images/artist/0d58cfbc90f2e776608bcdc0c45a4711/500x500-000000-80-0-0.jpg",
+      "picture_xl": "https://cdn-images.dzcdn.net/images/artist/0d58cfbc90f2e776608bcdc0c45a4711/1000x1000-000000-80-0-0.jpg",
+      "nb_album": 45,
+      "nb_fan": 4145867,
+      "radio": true,
+      "tracklist": "https://api.deezer.com/artist/399/top?limit=50",
+      "type": "artist"
+    },
+    {
+      "id": 196,
+      "name": "The Cranberries",
+      "link": "https://www.deezer.com/artist/196",
+      "picture": "https://api.deezer.com/artist/196/image",
+      "picture_small": "https://cdn-images.dzcdn.net/images/artist/8e57c9fe64a7d1c3ed241e16f4c0f154/56x56-000000-80-0-0.jpg",
+      "picture_medium": "https://cdn-images.dzcdn.net/images/artist/8e57c9fe64a7d1c3ed241e16f4c0f154/250x250-000000-80-0-0.jpg",
+      "picture_big": "https://cdn-images.dzcdn.net/images/artist/8e57c9fe64a7d1c3ed241e16f4c0f154/500x500-000000-80-0-0.jpg",
+      "picture_xl": "https://cdn-images.dzcdn.net/images/artist/8e57c9fe64a7d1c3ed241e16f4c0f154/1000x1000-000000-80-0-0.jpg",
+      "nb_album": 54,
+      "nb_fan": 1958512,
+      "radio": true,
+      "tracklist": "https://api.deezer.com/artist/196/top?limit=50",
+      "type": "artist"
+    }
+  ],
+  "total": 31,
+  "next": "https://api.deezer.com/search/artist?q=radiohead&limit=20&index=20"
+}

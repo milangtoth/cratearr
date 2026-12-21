@@ -2,7 +2,8 @@
 //! (https://github.com/seerr-team/seerr), server/api/servarr/{base,sonarr}.ts
 //! Copyright (c) 2020 sct and Seerr contributors. MIT License. See THIRD_PARTY_LICENSES.md.
 //!
-//! M1 has the connection test; adding and monitoring music comes in M3.
+//! Has the connection test (M1) and search (M2). Adding and monitoring music
+//! comes in M3.
 //! Endpoint mapping: docs/02-lidarr-metadata-ytdlp.md §1.
 
 use cratearr_core::http::{self, Retry};
@@ -57,6 +58,67 @@ pub struct Tag {
     pub label: String,
 }
 
+/// A search result: one of the two is set.
+#[derive(Debug, Deserialize)]
+pub struct SearchResult {
+    pub artist: Option<Artist>,
+    pub album: Option<Album>,
+}
+
+/// Search and lookup leave out what the metadata server does not know, or send null.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Artist {
+    pub artist_name: String,
+    /// MusicBrainz artist id
+    pub foreign_artist_id: String,
+    pub overview: Option<String>,
+    pub disambiguation: Option<String>,
+    pub genres: Option<Vec<String>>,
+    pub images: Option<Vec<Image>>,
+    pub links: Option<Vec<Link>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Album {
+    pub title: String,
+    /// MusicBrainz release group id
+    pub foreign_album_id: String,
+    pub overview: Option<String>,
+    pub disambiguation: Option<String>,
+    pub album_type: Option<String>,
+    pub secondary_types: Option<Vec<String>>,
+    /// Year 0001 when unknown
+    pub release_date: Option<String>,
+    pub releases: Option<Vec<Release>>,
+    pub genres: Option<Vec<String>>,
+    pub images: Option<Vec<Image>>,
+    pub artist: Option<Artist>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Release {
+    pub track_count: u32,
+    /// Milliseconds
+    pub duration: i64,
+    pub label: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Image {
+    pub cover_type: String,
+    pub remote_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Link {
+    pub url: String,
+}
+
 impl Lidarr {
     /// `base` is Lidarr's address including its URL base, if it has one.
     pub fn new(http: Client, mut base: Url, api_key: String, retry: Retry) -> Self {
@@ -71,7 +133,18 @@ impl Lidarr {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, Error> {
-        let url = self.api.join(path).map_err(|_| Error::NotLidarr)?;
+        self.query(path, &[]).await
+    }
+
+    async fn query<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, Error> {
+        let mut url = self.api.join(path).map_err(|_| Error::NotLidarr)?;
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
         let request = self.http.get(url).header("X-Api-Key", &self.api_key);
         let response = http::send(request, self.retry)
             .await
@@ -116,6 +189,21 @@ impl Lidarr {
 
     pub async fn tags(&self) -> Result<Vec<Tag>, Error> {
         self.get("tag").await
+    }
+
+    /// Artists and albums, best match first. At most about 20, without paging.
+    pub async fn search(&self, term: &str) -> Result<Vec<SearchResult>, Error> {
+        self.query("search", &[("term", term)]).await
+    }
+
+    /// `lidarr:<mbid>` looks up one artist.
+    pub async fn artist_lookup(&self, term: &str) -> Result<Vec<Artist>, Error> {
+        self.query("artist/lookup", &[("term", term)]).await
+    }
+
+    /// `lidarr:<release group mbid>` looks up one album.
+    pub async fn album_lookup(&self, term: &str) -> Result<Vec<Album>, Error> {
+        self.query("album/lookup", &[("term", term)]).await
     }
 }
 

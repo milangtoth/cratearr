@@ -9,7 +9,8 @@ const imageLoader: ImageLoader = ({ src }) => src;
 
 export type CachedImageProps = ImageProps & {
   src: string;
-  type: 'tmdb' | 'avatar' | 'tvdb';
+  /** `music` addresses already point at Cratearr's own image proxy. */
+  type: 'tmdb' | 'avatar' | 'tvdb' | 'music';
 };
 
 /**
@@ -35,8 +36,7 @@ const CachedImage = ({ src, type, ...props }: CachedImageProps) => {
             '/imageproxy/tvdb/'
           )
         : src;
-  } else if (type === 'avatar') {
-    // jellyfin avatar (if any)
+  } else if (type === 'avatar' || type === 'music') {
     imageUrl = src;
   } else {
     return null;

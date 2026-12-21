@@ -1,3 +1,4 @@
+import type { Album, AlbumSummary, Artist } from '@app/types/music';
 import { DiscoverSliderType } from '@server/constants/discover';
 import { MediaServerType } from '@server/constants/server';
 import { UserType } from '@server/constants/user';
@@ -55,6 +56,45 @@ const publicSettings = {
   plexClientIdentifier: '',
 };
 
+const artist: Artist = {
+  id: 'deezer:1',
+  name: 'The Examples',
+  image: null,
+  disambiguation: '',
+  source: 'deezer',
+  backdrop: null,
+  overview: 'A band that only exists in the fixtures.',
+  overviewSource: 'lastfm',
+  genres: ['Rock', 'Electronic'],
+  deezerId: 1,
+};
+
+const albumSummary: AlbumSummary = {
+  id: 'deezer:2',
+  title: 'First Example',
+  artist: { id: artist.id, name: artist.name },
+  image: null,
+  disambiguation: '',
+  releaseDate: '2020-02-20',
+  albumType: 'album',
+  secondaryTypes: [],
+};
+
+const album: Album = {
+  ...albumSummary,
+  source: 'deezer',
+  overview: '',
+  genres: ['Rock'],
+  label: 'Example Records',
+  trackCount: 2,
+  duration: 425,
+  tracks: [
+    { title: 'One', artist: artist.name, disc: 1, position: 1, duration: 185 },
+    { title: 'Two', artist: 'A Guest', disc: 1, position: 2, duration: 240 },
+  ],
+  tracksSource: null,
+};
+
 const quota = { used: 0, restricted: false };
 
 export const fixtures: Record<string, unknown> = {
@@ -94,7 +134,25 @@ export const fixtures: Record<string, unknown> = {
   '/api/v1/issue': emptyPage,
   '/api/v1/issue/count': { total: 0, open: 0, closed: 0 },
   '/api/v1/media': emptyPage,
-  '/api/v1/search': { page: 1, totalPages: 1, totalResults: 0, results: [] },
+  '/api/v1/search': {
+    source: 'deezer',
+    page: 1,
+    totalPages: 1,
+    totalResults: 2,
+    results: [
+      { ...artist, mediaType: 'artist' },
+      { ...albumSummary, mediaType: 'album' },
+    ],
+  },
+  '/api/v1/artist/deezer:1': artist,
+  '/api/v1/artist/deezer:1/albums': [
+    albumSummary,
+    { ...albumSummary, id: 'deezer:3', title: 'Second', albumType: 'ep' },
+  ],
+  '/api/v1/artist/deezer:1/related': [
+    { ...artist, id: 'deezer:4', name: 'The Samples' },
+  ],
+  '/api/v1/album/deezer:2': album,
   '/api/v1/blocklist': emptyPage,
   '/api/v1/user': {
     pageInfo: { pages: 1, pageSize: 10, results: 1, page: 1 },
@@ -127,6 +185,7 @@ export const fixtures: Record<string, unknown> = {
     locked: ['jellyfinUrl'],
   },
   'post /api/v1/settings/login/test': { jellyfin: 'Home (10.11.0)' },
+  '/api/v1/settings/metadata': { lastfmApiKeySet: false, locked: [] },
   '/api/v1/settings/lidarr': [
     {
       id: 1,

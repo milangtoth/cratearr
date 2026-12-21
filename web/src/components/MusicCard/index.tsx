@@ -1,0 +1,116 @@
+// Copied and adapted from Seerr (https://github.com/seerr-team/seerr) src/components/PersonCard/index.tsx
+// Copyright (c) 2020 sct and Seerr contributors. MIT License. See THIRD_PARTY_LICENSES.md.
+
+import CachedImage from '@app/components/Common/CachedImage';
+import type { AlbumSummary, ArtistSummary } from '@app/types/music';
+import defineMessages from '@app/utils/defineMessages';
+import { MusicalNoteIcon, UserIcon } from '@heroicons/react/24/solid';
+import Link from 'next/link';
+import { useState } from 'react';
+import { useIntl } from 'react-intl';
+
+const messages = defineMessages('components.MusicCard', {
+  artist: 'Artist',
+});
+
+interface CardProps {
+  href: string;
+  title: string;
+  subtitle: string;
+  image: string | null;
+  round?: boolean;
+  /** Fill the grid cell instead of using a slider's fixed width. */
+  canExpand?: boolean;
+}
+
+const Card = ({
+  href,
+  title,
+  subtitle,
+  image,
+  round = false,
+  canExpand = false,
+}: CardProps) => {
+  const [failed, setFailed] = useState(false);
+  const Icon = round ? UserIcon : MusicalNoteIcon;
+
+  return (
+    <Link
+      href={href}
+      title={title}
+      className={`block rounded-xl bg-gray-800 p-2 text-white shadow ring-1 ring-gray-700 transition duration-150 ease-in-out hover:bg-gray-700 hover:ring-gray-500 focus-visible:bg-gray-700 focus-visible:ring-gray-500 ${
+        canExpand ? 'w-full' : 'w-36 md:w-44'
+      }`}
+    >
+      <div
+        className={`relative aspect-square w-full overflow-hidden bg-gray-900 ring-1 ring-gray-700 ${
+          round ? 'rounded-full' : 'rounded-lg'
+        }`}
+      >
+        {image && !failed ? (
+          <CachedImage
+            type="music"
+            src={image}
+            alt=""
+            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+            fill
+            onError={() => setFailed(true)}
+          />
+        ) : (
+          <Icon className="absolute inset-0 m-auto h-1/3 text-gray-600" />
+        )}
+      </div>
+      <div className={`px-1 pt-2 ${round ? 'text-center' : ''}`}>
+        <div className="truncate text-sm font-bold">{title}</div>
+        <div className="h-5 truncate text-sm text-gray-400">{subtitle}</div>
+      </div>
+    </Link>
+  );
+};
+
+export const ArtistCard = ({
+  artist,
+  canExpand,
+}: {
+  artist: ArtistSummary;
+  canExpand?: boolean;
+}) => {
+  const intl = useIntl();
+  return (
+    <Card
+      href={`/artist/${artist.id}`}
+      title={artist.name}
+      subtitle={artist.disambiguation || intl.formatMessage(messages.artist)}
+      image={artist.image}
+      round
+      canExpand={canExpand}
+    />
+  );
+};
+
+export const AlbumCard = ({
+  album,
+  showArtist = false,
+  canExpand,
+}: {
+  album: AlbumSummary;
+  showArtist?: boolean;
+  canExpand?: boolean;
+}) => (
+  <Card
+    href={`/album/${album.id}`}
+    title={album.title}
+    subtitle={[album.releaseDate?.slice(0, 4), showArtist && album.artist.name]
+      .filter(Boolean)
+      .join(' · ')}
+    image={album.image}
+    canExpand={canExpand}
+  />
+);
+
+export const PlaceholderCard = () => (
+  <div className="w-full animate-pulse rounded-xl bg-gray-800 p-2 ring-1 ring-gray-700">
+    <div className="aspect-square w-full rounded-lg bg-gray-700" />
+    <div className="h-12" />
+  </div>
+);

@@ -26,6 +26,7 @@ pub struct EnvSettings {
     pub lidarr: Option<EnvLidarr>,
     pub jellyfin_url: Option<String>,
     pub oidc: Option<EnvOidc>,
+    pub lastfm_api_key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -103,6 +104,7 @@ impl Config {
                     .map(|url| url.trim_end_matches('/').to_owned()),
                 lidarr,
                 jellyfin_url: url("JELLYFIN_URL")?,
+                lastfm_api_key: var("LASTFM_API_KEY"),
                 oidc,
             },
         })

@@ -12,6 +12,7 @@ rust-version = "1.94"
 [workspace.dependencies]
 cratearr-core = { path = "crates/core" }
 cratearr-lidarr = { path = "crates/lidarr" }
+cratearr-metadata = { path = "crates/metadata" }
 
 axum = "0.8"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "fs", "process"] }

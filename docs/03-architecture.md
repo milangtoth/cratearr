@@ -24,7 +24,7 @@ Decision: **Rust** (Axum 0.8, Tokio, SQLx/SQLite, reqwest/rustls, serde, tracing
  Browser ──HTTP──►  │ axum router                                                                   │
   (React SPA,       │  ├─ /api/v1/*  handlers ──► services ──► sqlx (SQLite, WAL)  ◄─ /data         │
    embedded via     │  ├─ /api/v1/webhook/lidarr  (Lidarr Connect)                                  │
-   rust-embed)      │  ├─ /imageproxy/*  (artwork cache on disk, /data/cache/images)                │
+   rust-embed)      │  ├─ /imageproxy    (artwork cache on disk, /data/cache/images)                │
                     │  ├─ /api-docs      (utoipa → OpenAPI JSON + Swagger UI)                        │
                     │  └─ /*             SPA fallback → index.html                                  │
                     │                                                                               │
@@ -45,8 +45,7 @@ crates/
   core/        shared domain types: enums (MediaStatus, MediaRequestStatus, Permission,
                Notification, FulfillmentState…), ids, errors, http client builder
                (timeouts, retries with jitter, rate limiter), TTL cache trait
-  metadata/    MetadataProvider trait + deezer, itunes, lastfm, discogs, wikidata impls;
-               aggregating provider with cache
+  metadata/    Lidarr, Deezer, iTunes and Last.fm answers as shared types
   resolver/    MBID resolver chain + scoring (depends on metadata, lidarr)
   lidarr/      typed Lidarr v1 client + webhook payload types
   fallback/    yt-dlp runner, YT Music matcher, tagger (lofty), placement/hand-off
@@ -80,45 +79,44 @@ keeps the dependency count down.
 
 ## 4. Metadata layer
 
-```rust
-#[async_trait]
-pub trait MetadataProvider: Send + Sync {
-    fn id(&self) -> ProviderId;                       // Deezer, Apple, LastFm, Discogs…
-    fn capabilities(&self) -> Capabilities;           // bitflags: SEARCH, ARTIST, ALBUM, TRACKS, DISCOVER, RELATED, IMAGES, IDS
-    async fn search(&self, q: &SearchQuery) -> Result<SearchPage>;           // artists + albums (+tracks)
-    async fn artist(&self, id: &str) -> Result<Artist>;
-    async fn artist_albums(&self, id: &str, page: Page) -> Result<Vec<AlbumSummary>>;
-    async fn album(&self, id: &str) -> Result<Album>;
-    async fn tracks(&self, album_id: &str, with_isrc: bool) -> Result<Vec<Track>>;
-    async fn discover(&self, kind: DiscoverKind, region: Option<&str>, page: Page) -> Result<Vec<DiscoverItem>>;
-    async fn related(&self, artist_id: &str) -> Result<Vec<ArtistSummary>>;
-    async fn images(&self, entity: EntityRef) -> Result<Images>;
-    async fn external_ids(&self, entity: EntityRef) -> Result<ExternalIds>;   // UPC, ISRC, mbid if known
-}
-```
+`crates/metadata` has one plain struct or module per provider (`lidarr`,
+`deezer`, `itunes`, `lastfm`) that turns its answers into shared types.
+`crates/server/src/catalog.rs` decides whom to ask and caches the answers. We
+planned a `MetadataProvider` trait, but the providers share too few methods for
+it to help.
 
-- Every method has a default that returns `Unsupported`. `capabilities()`
-  tells the aggregator which provider to ask.
-- `AggregateProvider` composes them. **Search asks Lidarr first** (`/search`,
-  `/artist/lookup`, called by the server so the API key never reaches the
-  browser), then Deezer, then iTunes. It moves on when a source fails, exceeds
-  a 3 s search timeout, or has an open circuit. Every result page comes from one
+- **Search asks Lidarr first** (`/search`, called by the server so the API key
+  never reaches the browser), then Deezer, then iTunes. It moves on when a source
+  fails, has an open circuit, or, for Lidarr, takes longer than 3 s. A slow
+  Lidarr request goes on in the background and fills the cache. Lidarr's search
+  has no pages and returns 10 to 20 results. Every result page comes from one
   source, so pages never mix identities. The response names the source.
-- Detail pages use the provider in the item's ID: `mbid:<uuid>` from Lidarr or
-  `deezer:<id>`. Discover (M6) uses Deezer and Last.fm, because Lidarr has no
-  charts. iTunes also supplies artwork. Last.fm supplies tags, similar artists and charts. Discogs
-  supplies label/format detail. Results are merged by `(provider, id)`, and
-  cross-provider identity comes only from explicit IDs (UPC, ISRC, Wikidata).
-  We never merge on name.
-- **Cache** (`provider_cache` table, see 04): the key is
-  `blake3(provider|method|args)`, the value is compressed JSON, plus
-  `fetched_at` and `ttl_secs`. TTLs: search 1 h, artist/album 24 h,
-  tracks 7 d, charts 1 h, related 24 h. **Stale-while-revalidate**: serve stale
-  rows immediately and refresh in the background (like Seerr's `getRolling`).
-  If the provider fails, stale rows are served without an expiry limit, so
-  a provider outage degrades gracefully. A small in-process LRU (`moka` is
-  heavy, so we write a ~60-line `HashMap` + `VecDeque` LRU) keeps hot items out of SQLite.
-- Purge job: `cache-cleanup` daily, which deletes rows older than 30 days.
+- **Detail pages** use the provider in the item's ID: `mbid:<uuid>` from Lidarr,
+  `deezer:<id>` or `apple:<id>`. Discover (M6) uses Deezer and Last.fm, because
+  Lidarr has no charts. Last.fm fills in a missing biography or genres.
+- **What Lidarr lacks.** Its lookups have no discography and no track lists. Its
+  artists link to their Deezer page, so the discography and related artists
+  come from there. Without a link, we show the albums that a Lidarr search for the
+  artist's name finds, filtered by artist ID.
+- **Track lists** of a Lidarr album come from Deezer: the album with the same
+  title in the discography of the linked artist. The API and the page say so
+  (`tracksSource`). This is the only match on a name, and it is for display only.
+  Everywhere else, identity comes from explicit IDs and links. Requests must never
+  use this match.
+- **Editions.** Lidarr preselects the release with the most tracks, which can be a
+  box set. The album page shows the most common track count instead.
+- **Cache** (`provider_cache` table, see 04). TTLs: search 1 h, artist, album,
+  discography and related artists 24 h, Last.fm 7 d. **Stale-while-revalidate**:
+  old rows are served at once and refreshed in the background (like Seerr's
+  `getRolling`), so a provider outage degrades gracefully. The same question
+  asked twice at once is sent once. A cached search takes about 2 ms, so there
+  is no second cache in memory.
+- **Images** go through `/imageproxy?url=…`, for signed-in users and a fixed list
+  of hosts. Files live in `/data/cache/images`.
+- A daily task deletes rows and images older than 30 days, and the oldest images
+  above 1 GB.
+- Cratearr never calls MusicBrainz or `api.lidarr.audio` to browse. A test records every
+  host name and fails on an unexpected one.
 
 ## 5. MBID resolver (`crates/resolver`)
 
@@ -215,7 +213,7 @@ over). Jobs (defaults):
 | `availability-sync` | 05:00 daily | Verify AVAILABLE media still exists |
 | `fulfillment-tick` | every 5 min | Escalation engine + job queue housekeeping |
 | `mbid-resolve-retry` | every 15 min | Re-runs due `needs_mapping` resolutions (backoff in 02 §4) |
-| `cache-cleanup` / `image-cache-cleanup` | 05:00 daily | — |
+| cache and image cleanup | at startup, then every 24 h | Built in M2 as a plain task in `main.rs` |
 | `ytdlp-health` | 06:00 daily | yt-dlp/deno/ffmpeg version check |
 | `{plex,jellyfin,subsonic}-{recently-added,full}-scan` | 5 min / 03:00 | M7 |
 

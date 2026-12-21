@@ -16,7 +16,7 @@ use crate::{
     AppState,
     auth::{Admin, jellyfin, oidc, sign_in},
     error::{ApiError, ApiResult},
-    settings::{LidarrInstance, LoginSettings},
+    settings::{LidarrInstance, LoginSettings, MetadataSettings},
     users::create_owner,
 };
 
@@ -28,6 +28,7 @@ pub fn router() -> Router<AppState> {
         .route("/settings/main/regenerate", post(regenerate_api_key))
         .route("/settings/login", get(login).post(save_login))
         .route("/settings/login/test", post(test_login))
+        .route("/settings/metadata", get(metadata).post(update_metadata))
         .route("/settings/lidarr", get(list_lidarr).post(add_lidarr))
         .route("/settings/lidarr/test", post(test_lidarr))
         .route(
@@ -146,6 +147,21 @@ async fn test_login(
         oidc::check_issuer(&state, &body.oidc_issuer_url).await?;
     }
     Ok(Json(json!({"jellyfin": jellyfin})))
+}
+
+// Metadata ------------------------------------------------------------------
+
+async fn metadata(State(state): State<AppState>, _: Admin) -> Json<Value> {
+    Json(state.settings.metadata_view().await)
+}
+
+async fn update_metadata(
+    State(state): State<AppState>,
+    _: Admin,
+    Json(body): Json<MetadataSettings>,
+) -> ApiResult<Json<Value>> {
+    state.settings.update_metadata(body).await?;
+    Ok(Json(state.settings.metadata_view().await))
 }
 
 // Lidarr --------------------------------------------------------------------

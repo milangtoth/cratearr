@@ -18,7 +18,8 @@ After you add or change a UI text, run `pnpm i18n` in `web/`. It updates `en.jso
 | `crates/server` | The `cratearr` binary: routes, sign-in, settings, database, embedded UI |
 | `crates/core` | Shared enums, permissions and the HTTP client |
 | `crates/lidarr` | Lidarr API client |
-| `crates/{metadata,resolver,fallback}` | Stubs until M2–M5 |
+| `crates/metadata` | Lidarr, Deezer, iTunes and Last.fm answers as shared types |
+| `crates/{resolver,fallback}` | Stubs until M3–M5 |
 | `web/` | React UI, adapted from Seerr |
 | `web/src/compat/next` | Small replacements for the `next/*` modules Seerr uses |
 | `web/src/pages` | One file per route, in Next.js naming (`[artistId]`) |

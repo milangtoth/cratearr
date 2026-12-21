@@ -51,12 +51,13 @@ lint/typecheck/build, Docker build) and an updated `CHANGELOG.md`.
 
 ## M2: Metadata providers, cache, search, artist and album pages
 
-- `MetadataProvider` trait; Lidarr search first, then Deezer, then iTunes; Last.fm (optional key)
+- Lidarr search first, then Deezer, then iTunes; Last.fm (optional key)
   for bios and tags.
 - `provider_cache` with SWR, plus the circuit breaker; image proxy.
-- `/search`, `/artist/{id}`, `/artist/{id}/albums`, `/album/{id}`, where `id` is
-  `mbid:<uuid>` or `deezer:<id>`.
-- Artist and album pages and title cards adapted from Seerr.
+- `/search`, `/artist/{id}`, `/artist/{id}/albums`, `/artist/{id}/related`, `/album/{id}`,
+  where `id` is `mbid:<uuid>`, `deezer:<id>` or `apple:<id>`.
+- Artist and album pages and cards adapted from Seerr. The request button and status
+  badges follow in M3, Discover in M6.
 
 **Acceptance**:
 - Search "radiohead" returns in < 50 ms cached. Uncached it is as fast as Lidarr

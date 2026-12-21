@@ -1,0 +1,89 @@
+[
+ {
+  "status": "continuing",
+  "ended": false,
+  "artistName": "Radiohead",
+  "foreignArtistId": "a74b1b7f-71a5-4011-9441-d0b5e4122711",
+  "tadbId": 0,
+  "discogsId": 0,
+  "overview": "A short text about them.",
+  "artistType": "Group",
+  "disambiguation": "",
+  "links": [
+   {
+    "url": "https://www.last.fm/music/Radiohead",
+    "name": "last"
+   },
+   {
+    "url": "https://www.deezer.com/artist/399",
+    "name": "deezer"
+   },
+   {
+    "url": "https://www.deezer.com/artist/323887691",
+    "name": "deezer"
+   }
+  ],
+  "nextAlbum": null,
+  "lastAlbum": null,
+  "images": [
+   {
+    "coverType": "poster",
+    "url": "/MediaCoverProxy/358ea11f131073cd3c88cfac330d84c6eaf0f115bf7b26000125c424b499394a/radiohead-4faa76dca1bba.jpg",
+    "remoteUrl": "https://images.lidarr.audio/cache/https://assets.fanart.tv/fanart/radiohead-4faa76dca1bba.jpg",
+    "extension": ".jpg"
+   },
+   {
+    "coverType": "banner",
+    "url": "/MediaCoverProxy/73d4df53f26d5a32996748aa2bb675fc1e861e3d8ab42314aa1aa11a4a359b45/radiohead-503beb86c3395.jpg",
+    "remoteUrl": "https://images.lidarr.audio/cache/https://assets.fanart.tv/fanart/radiohead-503beb86c3395.jpg",
+    "extension": ".jpg"
+   },
+   {
+    "coverType": "fanart",
+    "url": "/MediaCoverProxy/2b00360b0b987584c7fac868aaf5c0f9c473d3744c4be1c777845b1a555cc03b/radiohead-4e68f40838818.jpg",
+    "remoteUrl": "https://images.lidarr.audio/cache/https://assets.fanart.tv/fanart/radiohead-4e68f40838818.jpg",
+    "extension": ".jpg"
+   },
+   {
+    "coverType": "clearlogo",
+    "url": "/MediaCoverProxy/210d93407b508ad7f6013b228a37baa76b6b51187a97a94e5c8281d2346a7ea1/radiohead-503bea2d9cbc8.png",
+    "remoteUrl": "https://images.lidarr.audio/cache/https://assets.fanart.tv/fanart/radiohead-503bea2d9cbc8.png",
+    "extension": ".png"
+   }
+  ],
+  "remotePoster": "https://images.lidarr.audio/cache/https://assets.fanart.tv/fanart/radiohead-4faa76dca1bba.jpg",
+  "qualityProfileId": 0,
+  "metadataProfileId": 0,
+  "monitored": false,
+  "monitorNewItems": "all",
+  "folder": "Radiohead",
+  "genres": [
+   "Alternative Rock",
+   "Art Rock",
+   "Rock",
+   "Experimental Rock",
+   "Electronic",
+   "Indie Rock",
+   "Experimental",
+   "Art Pop",
+   "Post-Britpop",
+   "Electronica",
+   "Britpop",
+   "Chamber Pop",
+   "Indietronica",
+   "Post-Grunge",
+   "Crossover Prog",
+   "Electronic Rock",
+   "Ambient Pop",
+   "Idm"
+  ],
+  "cleanName": "radiohead",
+  "sortName": "radiohead",
+  "tags": [],
+  "added": "0001-01-01T00:00:00Z",
+  "ratings": {
+   "votes": 80,
+   "value": 9.0
+  }
+ }
+]

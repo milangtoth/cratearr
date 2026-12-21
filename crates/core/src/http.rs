@@ -1,8 +1,9 @@
 //! HTTP client policy shared by every external client (docs/03-architecture.md §3).
-//! Rate limiting per provider and the circuit breaker come with the metadata
-//! providers in M2.
 
-use std::time::Duration;
+use std::{
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
 
 use reqwest::{RequestBuilder, Response, StatusCode, header::RETRY_AFTER};
 
@@ -73,6 +74,89 @@ fn backoff(attempt: u32) -> Duration {
     ceiling.mul_f64(f64::from(random) / f64::from(u32::MAX))
 }
 
+/// Rate limit and circuit breaker of one external service.
+///
+/// Call [`Guard::acquire`] before a request and [`Guard::record`] after it.
+pub struct Guard {
+    burst: f64,
+    per_second: f64,
+    state: Mutex<GuardState>,
+}
+
+struct GuardState {
+    /// Below zero, callers are waiting for their turn.
+    tokens: f64,
+    refilled: Instant,
+    failures: u32,
+    open_until: Option<Instant>,
+}
+
+/// The service failed too often, or its rate limit leaves no room soon.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Blocked;
+
+const FAILURES_TO_OPEN: u32 = 5;
+const OPEN_FOR: Duration = Duration::from_secs(60);
+/// Someone is waiting for the answer, so a longer queue is a failure.
+const MAX_WAIT_SECS: f64 = 5.0;
+
+impl Guard {
+    /// Allows `burst` requests at once and `per_second` in the long run.
+    pub fn new(burst: u32, per_second: f64) -> Self {
+        Self {
+            burst: f64::from(burst),
+            per_second,
+            state: Mutex::new(GuardState {
+                tokens: f64::from(burst),
+                refilled: Instant::now(),
+                failures: 0,
+                open_until: None,
+            }),
+        }
+    }
+
+    fn state(&self) -> MutexGuard<'_, GuardState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Waits for the rate limit.
+    pub async fn acquire(&self) -> Result<(), Blocked> {
+        let wait = {
+            let mut state = self.state();
+            let now = Instant::now();
+            if state.open_until.is_some_and(|until| now < until) {
+                return Err(Blocked);
+            }
+            let refill = now.duration_since(state.refilled).as_secs_f64() * self.per_second;
+            state.tokens = (state.tokens + refill).min(self.burst);
+            state.refilled = now;
+            let wait = (1.0 - state.tokens).max(0.0) / self.per_second;
+            if wait > MAX_WAIT_SECS {
+                return Err(Blocked);
+            }
+            state.tokens -= 1.0;
+            wait
+        };
+        tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+        Ok(())
+    }
+
+    /// `ok` means the service answered properly; "not found" is a proper answer.
+    pub fn record(&self, ok: bool) {
+        let mut state = self.state();
+        if ok {
+            state.failures = 0;
+            state.open_until = None;
+            return;
+        }
+        // The count stays high while open, so one failure after the pause opens it again.
+        state.failures += 1;
+        if state.failures >= FAILURES_TO_OPEN {
+            state.open_until = Some(Instant::now() + OPEN_FOR);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,5 +193,34 @@ mod tests {
             .await;
         let request = client().unwrap().get(server.uri());
         assert_eq!(send(request, Retry::Never).await.unwrap().status(), 307);
+    }
+
+    #[tokio::test]
+    async fn guard_opens_after_repeated_failures_only() {
+        let guard = Guard::new(10, 10.0);
+        for _ in 0..FAILURES_TO_OPEN - 1 {
+            guard.record(false);
+        }
+        assert_eq!(guard.acquire().await, Ok(()));
+        guard.record(true);
+        for _ in 0..FAILURES_TO_OPEN {
+            assert_eq!(guard.acquire().await, Ok(()));
+            guard.record(false);
+        }
+        assert_eq!(guard.acquire().await, Err(Blocked));
+    }
+
+    #[tokio::test]
+    async fn guard_spreads_requests_and_refuses_a_long_queue() {
+        let guard = Guard::new(2, 20.0);
+        let start = Instant::now();
+        for _ in 0..4 {
+            guard.acquire().await.unwrap();
+        }
+        assert!(start.elapsed() >= Duration::from_millis(90));
+
+        let slow = Guard::new(1, 0.1);
+        slow.acquire().await.unwrap();
+        assert_eq!(slow.acquire().await, Err(Blocked));
     }
 }

@@ -1,0 +1,35 @@
+{
+  "data": [
+    {
+      "id": 664,
+      "name": "Jeff Buckley",
+      "link": "https://www.deezer.com/artist/664",
+      "picture": "https://api.deezer.com/artist/664/image",
+      "picture_small": "https://cdn-images.dzcdn.net/images/artist/0f956165f1dc888e671a6f579d68bdbd/56x56-000000-80-0-0.jpg",
+      "picture_medium": "https://cdn-images.dzcdn.net/images/artist/0f956165f1dc888e671a6f579d68bdbd/250x250-000000-80-0-0.jpg",
+      "picture_big": "https://cdn-images.dzcdn.net/images/artist/0f956165f1dc888e671a6f579d68bdbd/500x500-000000-80-0-0.jpg",
+      "picture_xl": "https://cdn-images.dzcdn.net/images/artist/0f956165f1dc888e671a6f579d68bdbd/1000x1000-000000-80-0-0.jpg",
+      "nb_album": 21,
+      "nb_fan": 336052,
+      "radio": true,
+      "tracklist": "https://api.deezer.com/artist/664/top?limit=50",
+      "type": "artist"
+    },
+    {
+      "id": 743,
+      "name": "Blur",
+      "link": "https://www.deezer.com/artist/743",
+      "picture": "https://api.deezer.com/artist/743/image",
+      "picture_small": "https://cdn-images.dzcdn.net/images/artist/e1fe5cc77138cba2bff3a26efeb8f5c6/56x56-000000-80-0-0.jpg",
+      "picture_medium": "https://cdn-images.dzcdn.net/images/artist/e1fe5cc77138cba2bff3a26efeb8f5c6/250x250-000000-80-0-0.jpg",
+      "picture_big": "https://cdn-images.dzcdn.net/images/artist/e1fe5cc77138cba2bff3a26efeb8f5c6/500x500-000000-80-0-0.jpg",
+      "picture_xl": "https://cdn-images.dzcdn.net/images/artist/e1fe5cc77138cba2bff3a26efeb8f5c6/1000x1000-000000-80-0-0.jpg",
+      "nb_album": 33,
+      "nb_fan": 1514554,
+      "radio": true,
+      "tracklist": "https://api.deezer.com/artist/743/top?limit=50",
+      "type": "artist"
+    }
+  ],
+  "total": 20
+}

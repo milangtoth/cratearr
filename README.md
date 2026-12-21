@@ -52,6 +52,7 @@ field. [.env.example](.env.example) lists them all.
 - **OpenID Connect**, such as Authentik: create a confidential client with the
   redirect URI `https://<your address>/api/v1/auth/oidc/callback`. Copy the issuer
   URL exactly, including a slash at the end. The setup page shows both.
+- **Last.fm** (optional): an API key adds missing biographies and genres.
 - **Behind a reverse proxy**: set `CRATEARR_TRUST_PROXY=true`, so sign-in limits
   count per visitor instead of for everyone together.
 

@@ -12,6 +12,7 @@ const messages = defineMessages('components.Settings', {
   menuGeneralSettings: 'General',
   menuUsers: 'Users',
   menuLogin: 'Sign-In Methods',
+  menuMetadata: 'Metadata',
   menuServices: 'Services',
 });
 
@@ -41,6 +42,11 @@ const SettingsLayout = ({ children }: SettingsLayoutProps) => {
       text: intl.formatMessage(messages.menuServices),
       route: '/settings/services',
       regex: /^\/settings\/services/,
+    },
+    {
+      text: intl.formatMessage(messages.menuMetadata),
+      route: '/settings/metadata',
+      regex: /^\/settings\/metadata/,
     },
     // Network, notifications, logs, jobs and about follow with their milestones.
   ];

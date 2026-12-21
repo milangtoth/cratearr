@@ -22,8 +22,11 @@ use wiremock::{
 
 use crate::{
     AppState, app,
+    catalog::Providers,
     config::{Config, EnvLidarr, EnvSettings},
 };
+
+mod music;
 
 const LIDARR_KEY: &str = "lidarr-secret-key";
 const PASSWORD: &str = "correct horse battery";
@@ -31,6 +34,8 @@ const PASSWORD: &str = "correct horse battery";
 struct Server {
     dir: TempDir,
     env: EnvSettings,
+    /// Where the fake metadata providers are
+    providers: String,
     state: AppState,
 }
 
@@ -55,12 +60,22 @@ impl Answer {
 
 impl Server {
     async fn start(env: EnvSettings) -> Self {
-        let dir = tempfile::tempdir().unwrap();
-        let state = Self::state(&dir, &env).await;
-        Self { dir, env, state }
+        // Nothing listens there, so no test reaches the internet.
+        Self::start_with(env, "http://127.0.0.1:1").await
     }
 
-    async fn state(dir: &TempDir, env: &EnvSettings) -> AppState {
+    async fn start_with(env: EnvSettings, providers: &str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let state = Self::state(&dir, &env, providers).await;
+        Self {
+            dir,
+            env,
+            providers: providers.to_owned(),
+            state,
+        }
+    }
+
+    async fn state(dir: &TempDir, env: &EnvSettings, providers: &str) -> AppState {
         let config = Config {
             data_dir: dir.path().into(),
             listen: ([127, 0, 0, 1], 0).into(),
@@ -68,12 +83,22 @@ impl Server {
             trust_proxy: false,
             env: env.clone(),
         };
-        AppState::new(&config).await.unwrap()
+        let url = |name: &str| format!("{providers}/{name}/").parse().unwrap();
+        let providers = Providers {
+            deezer: url("deezer"),
+            itunes: url("itunes"),
+            lastfm: url("lastfm"),
+        };
+        AppState::new(&config, providers).await.unwrap()
     }
 
     /// A server that is set up. Returns the owner's cookie.
     async fn ready(env: EnvSettings) -> (Self, String) {
-        let server = Self::start(env).await;
+        Self::start(env).await.set_up().await
+    }
+
+    async fn set_up(self) -> (Self, String) {
+        let server = self;
         let owner = json!({"email": "owner@example.com", "password": PASSWORD});
         let answer = server.post("/setup/owner", "", owner).await;
         assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
@@ -87,7 +112,7 @@ impl Server {
 
     async fn restart(&mut self) {
         self.state.db.close().await;
-        self.state = Self::state(&self.dir, &self.env).await;
+        self.state = Self::state(&self.dir, &self.env, &self.providers).await;
     }
 
     async fn send(&self, request: Request<Body>) -> Answer {
